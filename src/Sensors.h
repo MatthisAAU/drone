@@ -33,7 +33,8 @@ class Imu {
   Imu();
   // Fast mode is for standalone measurement tests: configurable SPI, DLPF bypass.
   // Default false preserves the flight application's existing configuration.
-  bool begin(bool fastMeasurements = false, uint32_t measurementSpiHz = 7000000);
+ bool begin(bool fastMeasurements = false, uint32_t measurementSpiHz = 7000000,
+           bool enableDlpf = false);
   const char* initializationStep() const { return initializationStep_; }
   const char* statusString() { return device_.statusString(); }
   ImuSample read();

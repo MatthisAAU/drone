@@ -91,7 +91,8 @@ struct RangeState {
   uint32_t acceptedUs = 0;
   uint8_t status = 255;    // Sensor library's measurement status.
   bool started = false;
-  bool valid = false;      // Is the most recent range result acceptable?
+  bool valid = false;
+  uint32_t sampleUs = 0;      // Is the most recent range result acceptable?
 };
 // One barometer result. NAN means "no usable number yet".
 struct BarometerState {
@@ -100,7 +101,8 @@ struct BarometerState {
   float altitudeM = NAN;      // Altitude calculated from pressure, metres.
   uint32_t sampleUs = 0;      // micros() time of the last good reading.
   bool started = false;       // Did begin() find the sensor?
-  bool valid = false;         // Is the latest reading usable?
+  bool valid = false;
+           // Is the latest reading usable?
 };
 // One complete proposal sent from the main loop to the motor safety guard.
 struct ControlFrame {

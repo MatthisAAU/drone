@@ -15,7 +15,9 @@ struct HeightImuRecord {
   float pitchDeg = NAN;
   float pressurePa = NAN;                 // last BMP280 pressure [Pa]
   float temperatureC = NAN;               // last BMP280 temperature [degC]
-  uint8_t baroNew = 0;                    // 1 = new barometer value in this row
-};
-
-} // namespace itc
+  uint8_t baroNew = 0;   
+  float   tofDistanceM = NAN;   // slant distance along the beam [m]
+  uint8_t tofNew = 0;           // 1 = new ToF reading in this row
+  uint8_t tofStatus = 255;      // 0 = range valid                
+    };
+  }

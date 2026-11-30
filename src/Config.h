@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-
+#include <ICM_20948.h>
 // ============================================================================
 // 1. CHOOSE WHAT THE FIRMWARE IS ALLOWED TO DO
 // ============================================================================
@@ -106,6 +106,10 @@ constexpr float GYRO_LSB_PER_DPS = 131.0f;
 constexpr float ACCEL_BIAS_G[3] = {-0.01, -0.04, -0.05};
 constexpr float GYRO_BIAS_DPS[3] = {0.76, -0.68, 0.79};
 constexpr bool CALIBRATE_IMU_ON_BOOT = false;
+
+constexpr ICM_20948_ACCEL_CONFIG_DLPCFG_e IMU_ACCEL_DLPF = acc_d50bw4_n68bw8;  // ~50 Hz
+constexpr ICM_20948_GYRO_CONFIG_1_DLPCFG_e IMU_GYRO_DLPF = gyr_d51bw2_n73bw3;  // ~51 Hz
+
 
 constexpr float ACCEL_FILTER = 0.2f;
 constexpr float GYRO_FILTER = 0.17f;

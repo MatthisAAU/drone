@@ -9,7 +9,7 @@ namespace itc {
 
 Imu::Imu() = default;
 
-bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz) {
+bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool enableDlpf) {
   started_ = false;
   hasSample_ = false;
   pinMode(config::IMU_CS, OUTPUT);
@@ -35,15 +35,30 @@ bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz) {
     initializationStep_ = "set continuous measurement mode";
     if (device_.setSampleMode(sensors, ICM_20948_Sample_Mode_Continuous)
         != ICM_20948_Stat_Ok) return false;
-    // Bypass gives nominal gyro 9000 Hz and accel 4500 Hz. There is no
-    // divider setting which makes BOTH produce independent 9000 Hz samples.
-    // SparkFun already defaults to bypass; make the test's intent explicit.
-    initializationStep_ = "bypass accelerometer digital filter";
-    if (device_.enableDLPF(ICM_20948_Internal_Acc, false)
-        != ICM_20948_Stat_Ok) return false;
-    initializationStep_ = "bypass gyroscope digital filter";
-    if (device_.enableDLPF(ICM_20948_Internal_Gyr, false)
-        != ICM_20948_Stat_Ok) return false;
+    if (enableDlpf) {
+      // Internal digital low-pass filters ON, cutoffs from Config.h.
+      ICM_20948_dlpcfg_t lowPass = {};
+      lowPass.a = config::IMU_ACCEL_DLPF;
+      lowPass.g = config::IMU_GYRO_DLPF;
+      initializationStep_ = "set digital low-pass filter cutoffs";
+      if (device_.setDLPFcfg(sensors, lowPass) != ICM_20948_Stat_Ok) return false;
+      initializationStep_ = "enable accelerometer digital filter";
+      if (device_.enableDLPF(ICM_20948_Internal_Acc, true)
+          != ICM_20948_Stat_Ok) return false;
+      initializationStep_ = "enable gyroscope digital filter";
+      if (device_.enableDLPF(ICM_20948_Internal_Gyr, true)
+          != ICM_20948_Stat_Ok) return false;
+    } else {
+      // Bypass gives nominal gyro 9000 Hz and accel 4500 Hz. There is no
+      // divider setting which makes BOTH produce independent 9000 Hz samples.
+      // SparkFun already defaults to bypass; make the test's intent explicit.
+      initializationStep_ = "bypass accelerometer digital filter";
+      if (device_.enableDLPF(ICM_20948_Internal_Acc, false)
+          != ICM_20948_Stat_Ok) return false;
+      initializationStep_ = "bypass gyroscope digital filter";
+      if (device_.enableDLPF(ICM_20948_Internal_Gyr, false)
+          != ICM_20948_Stat_Ok) return false;
+    }
   }
   started_ = true;
   ImuSample firstSample;
@@ -259,6 +274,7 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
   const uint16_t distanceMm = device_.read(false);
   state_.status = uint8_t(device_.ranging_data.range_status);
   state_.slantM = distanceMm * 0.001f;
+  state_.sampleUs = currentTimeUs;   // every completed reading, accepted or not
 
 
   // Over level ground, tilting the downward sensor makes its beam path longer.
@@ -334,6 +350,7 @@ const BarometerState& Barometer::update(uint32_t currentTimeUs) {
   // 4. Store the good reading.
   if (state_.valid) {
     state_.pressurePa = pressurePa;
+    state_.temperatureC = device_.readTemperature();
     state_.altitudeM = 44330.0f
         * (1.0f - powf(pressurePa / 100.0f / config::BARO_SEA_LEVEL_HPA, 0.1903f));
     state_.sampleUs = currentTimeUs;

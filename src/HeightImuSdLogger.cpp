@@ -47,8 +47,9 @@ bool HeightImuSdLogger::openNewFile() {
   }
   if (!opened) return false;
   fileOpen_ = true;
-  const char header[] =
-      "t_us,seq,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,roll_deg,pitch_deg,p_pa,temp_c,baro_new\n";
+    const char header[] =
+      "t_us,seq,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,roll_deg,pitch_deg,p_pa,temp_c,baro_new,"
+      "tof_d_m,tof_new,tof_status\n";
   if (file_.write(header, sizeof(header) - 1) != sizeof(header) - 1 || !file_.sync()) {
     return false;
   }
@@ -78,13 +79,14 @@ void HeightImuSdLogger::service(bool safeToAccessCard) {
 
   if (count_ != 0) {
     const HeightImuRecord& r = records_[tail_];
-    char row[224];
+        char row[256];
     const int length = snprintf(row, sizeof(row),
-        "%lu,%lu,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.3f,%.3f,%.2f,%.2f,%u\n",
+        "%lu,%lu,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.3f,%.3f,%.2f,%.2f,%u,%.4f,%u,%u\n",
         (unsigned long)r.timestampUs, (unsigned long)r.sequence,
         r.accelG[0], r.accelG[1], r.accelG[2],
         r.gyroDps[0], r.gyroDps[1], r.gyroDps[2],
-        r.rollDeg, r.pitchDeg, r.pressurePa, r.temperatureC, unsigned(r.baroNew));
+        r.rollDeg, r.pitchDeg, r.pressurePa, r.temperatureC, unsigned(r.baroNew),
+        r.tofDistanceM, unsigned(r.tofNew), unsigned(r.tofStatus));
     if (length <= 0 || length >= int(sizeof(row))
         || file_.write(row, size_t(length)) != size_t(length)) {
       fail();
