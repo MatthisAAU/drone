@@ -50,18 +50,18 @@ void setup() {
       delay(1000);
     }
   }
-  // Serial.println("Starting Calibration ");
+  Serial.println("Starting Calibration ");
 
-  // calibration = imu.calibrate(20000);
-  // Serial.print("Calibration accel: ");
-  // Serial.print(calibration.accelBiasG[0]);
-  // Serial.print(calibration.accelBiasG[1]);
-  // Serial.println(calibration.accelBiasG[2]);
+  calibration = imu.calibrate(20000);
+  Serial.print("Calibration accel: ");
+  Serial.print(calibration.accelBiasG[0]);
+  Serial.print(calibration.accelBiasG[1]);
+  Serial.println(calibration.accelBiasG[2]);
 
-  // Serial.print("Calibration gyro: ");
-  // Serial.print(calibration.gyroBiasDps[0]);
-  // Serial.print(calibration.gyroBiasDps[1]);
-  // Serial.println(calibration.gyroBiasDps[2]);
+  Serial.print("Calibration gyro: ");
+  Serial.print(calibration.gyroBiasDps[0]);
+  Serial.print(calibration.gyroBiasDps[1]);
+  Serial.println(calibration.gyroBiasDps[2]);
 
   // The loop below controls the rate. Zero avoids a SECOND timing gate in the
   // logger, which could reject slightly early reads because of normal jitter.

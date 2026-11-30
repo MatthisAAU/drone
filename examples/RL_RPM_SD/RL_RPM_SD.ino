@@ -30,10 +30,10 @@ uint32_t priorCount = 0, priorUs = 0;
 uint32_t lastMillis = 0;
 uint32_t throttle = 0;
 
-uint16_t rampThrottle(bool enabled) {
+uint16_t stepThrottle(bool enabled) {
   static uint32_t startMs = 0;
   static bool running = false;
-  constexpr uint32_t rampMs = 10000;
+  constexpr uint32_t stepHoldMs = 5000;
   constexpr uint16_t maximum =
       48 + uint16_t(1999 * config::BENCH_MAX_COMMAND);
 
@@ -47,8 +47,8 @@ uint16_t rampThrottle(bool enabled) {
     running = true;
   }
 
-  const uint32_t elapsed = min(millis() - startMs, rampMs);
-  return 48 + uint32_t(maximum - 48) * elapsed / rampMs;
+  const uint32_t step = min(uint32_t(millis() - startMs) / stepHoldMs, uint32_t(9)) + 1;
+  return min(uint16_t(48 + 1999 * step / 10), maximum);
 }
 
 void countBlade() { ++pulseTotal; }
@@ -107,7 +107,7 @@ void loop() {
   //   constexpr long maxCommand = 48 + long(1999 * config::BENCH_MAX_COMMAND);
   //   frame.commands.value[RL] = map(rc.throttleUs, config::THROTTLE_LOW_US + 1, 2000, 48, maxCommand);
   // }
-  frame.commands.value[RL] = rampThrottle(
+  frame.commands.value[RL] = stepThrottle(
       rc.valid &&
       motors.status().armed &&
       rc.throttleUs > config::THROTTLE_LOW_US

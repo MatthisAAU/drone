@@ -9,7 +9,7 @@ namespace itc {
 
 Imu::Imu() = default;
 
-bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz) {
+bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool useBenchGyroRange) {
   started_ = false;
   hasSample_ = false;
   pinMode(config::IMU_CS, OUTPUT);
@@ -26,7 +26,7 @@ bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz) {
   if (device_.status != ICM_20948_Stat_Ok) return false;
   ICM_20948_fss_t fullScale = {};
   fullScale.a = gpm2;
-  fullScale.g = dps250;
+  fullScale.g = useBenchGyroRange ? benchGyroRange : dps250;
   initializationStep_ = "set accelerometer/gyro full-scale ranges";
   if (device_.setFullScale(ICM_20948_Internal_Acc | ICM_20948_Internal_Gyr,
       fullScale) != ICM_20948_Stat_Ok) return false;
@@ -69,6 +69,14 @@ bool Imu::readFresh(ImuSample& measurement) {
   const float accelG[3] = {
       device_.accX() * 0.001f, device_.accY() * 0.001f, device_.accZ() * 0.001f};
   const float gyroDps[3] = {device_.gyrX(), device_.gyrY(), device_.gyrZ()};
+  const int16_t gyroRaw[3] = {device_.agmt.gyr.axes.x, device_.agmt.gyr.axes.y,
+                            device_.agmt.gyr.axes.z};
+  measurement.gyroClipMask = 0;
+  for (unsigned axis = 0; axis < 3; ++axis) {
+    if (gyroRaw[axis] == INT16_MIN || gyroRaw[axis] == INT16_MAX) {
+      measurement.gyroClipMask |= uint8_t(1u << axis);
+    }
+  }
   for (unsigned axis = 0; axis < 3; ++axis) {
     measurement.accelG[axis] = accelG[axis] - config::ACCEL_BIAS_G[axis];
     measurement.gyroDps[axis] = gyroDps[axis] - config::GYRO_BIAS_DPS[axis];

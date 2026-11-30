@@ -1,6 +1,12 @@
 #pragma once
 #include <stdint.h>
 
+// Motors directions : 
+// FL ccw
+// FR cw
+// RL cw 
+// RR ccw
+
 // ============================================================================
 // 1. CHOOSE WHAT THE FIRMWARE IS ALLOWED TO DO
 // ============================================================================
@@ -103,12 +109,12 @@ constexpr float ACCEL_LSB_PER_G = 16384.0f;
 constexpr float GYRO_LSB_PER_DPS = 131.0f;
 
 // Measured stationary offsets, in X/Y/Z order. Replace after calibration.
-constexpr float ACCEL_BIAS_G[3] = {-0.01, -0.04, -0.05};
-constexpr float GYRO_BIAS_DPS[3] = {0.76, -0.68, 0.79};
+constexpr float ACCEL_BIAS_G[3] = {-0.01, -0.02, -0.05};
+constexpr float GYRO_BIAS_DPS[3] = {0.892197f, -0.685554f, 0.851605f};
 constexpr bool CALIBRATE_IMU_ON_BOOT = false;
 
 constexpr float ACCEL_FILTER = 0.2f;
-constexpr float GYRO_FILTER = 0.17f;
+constexpr float GYRO_FILTER = 0.19f;
 constexpr float AHRS_BETA = 0.04f; // Strength of accelerometer correction in attitude estimation.
 
 // ============================================================================
@@ -132,8 +138,44 @@ constexpr float YAW_KD = 0.00015f;
 // ============================================================================
 // 7. MOTOR COMMANDS -- a command fraction is NOT a power or RPM fraction
 // ============================================================================
-constexpr float BENCH_MAX_COMMAND = 0.70f;
+constexpr float BENCH_MAX_COMMAND = 0.30f;
 constexpr uint16_t MOTOR_IDLE_COMMAND = 100;
+// Flight allocation: enter measured values before using the physical mixer.
+constexpr double MASS_KG = 0.74;
+constexpr double WEIGHT_N = MASS_KG * 9.81;
+
+// constexpr double IXX_KG_M2 = 0.02448;
+// constexpr double IYY_KG_M2 = 0.01352;
+// constexpr double IZZ_KG_M2 = 0.03479;
+
+constexpr double IXX_KG_M2 = 0.003;  // Roll
+constexpr double IYY_KG_M2 = 0.003;  // Pitch
+constexpr double IZZ_KG_M2 = 0.0043;  // Yaw
+
+constexpr double HEIGHT_ADRC_WC = 3.0;
+constexpr double HEIGHT_ADRC_KESO = 2.0;
+constexpr double HEIGHT_ADRC_B0 = 1.0;
+constexpr double TILT_ADRC_WC = 7.0;
+constexpr double TILT_ADRC_KESO = 3;
+
+constexpr double YAW_ADRC_WC = 1.0;
+constexpr double YAW_ADRC_KESO = 4;
+
+constexpr double YAW_ADRC_RATE_WC = 2.0;
+constexpr double YAW_ADRC_RATE_KESO = 3;
+
+constexpr double ROLL_ADRC_B0 = (180.0 / 3.141592653589793) / IXX_KG_M2;
+constexpr double PITCH_ADRC_B0 = (180.0 / 3.141592653589793) / IYY_KG_M2;
+constexpr double YAW_ADRC_B0 = (180.0 / 3.141592653589793) / IZZ_KG_M2;
+constexpr double HEIGHT_TD_R0 = 1.0;
+constexpr double HEIGHT_TD_H0_S = RANGE_PERIOD_MS * 0.001;
+// constexpr double ANGLE_TD_R0 = 1000.0;
+// constexpr double ANGLE_TD_H0_S = 10.0 * CONTROL_PERIOD_US * 1e-6;
+constexpr double MOTOR_X_M = 0.1768; // Centre of mass to shaft, fore-aft.
+constexpr double MOTOR_Y_M = 0.1768; // Centre of mass to shaft, lateral.
+constexpr double YAW_TORQUE_PER_THRUST_M = 2.3077e-8 / 1.5715e-6;
+constexpr double THRUST_N_PER_RAW_DSHOT_SQ = 2.0447e-6; // Assumes T = a * rawCommand^2.
+constexpr uint16_t FLIGHT_MAX_COMMAND = 1000; // Upper end of calibrated range.
 constexpr uint8_t MOTOR_POLE_PAIRS = 7; // Shaft RPM = electrical RPM / pole pairs.
 
 // ============================================================================
@@ -142,8 +184,8 @@ constexpr uint8_t MOTOR_POLE_PAIRS = 7; // Shaft RPM = electrical RPM / pole pai
 // Height refers to the SENSOR optical centre, not the lowest point of the hull.
 constexpr float MIN_SLANT_M = 0.04f;
 constexpr float MAX_SLANT_M = 3.0f;
-constexpr float MAX_HEIGHT_M = 2.0f;
-constexpr float MAX_TILT_DEG = 30.0f;
+constexpr float MAX_HEIGHT_M = 1.0f;
+constexpr float MAX_TILT_DEG = 25.0f;
 constexpr float HEIGHT_FILTER_TAU_S = 0.10f;
 
 // ============================================================================

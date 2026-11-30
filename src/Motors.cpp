@@ -63,7 +63,7 @@ MotorStatus Motors::status() const {
 
 void Motors::readErpm(uint32_t electricalRpm[MOTOR_COUNT]) {
   for (unsigned motor = 0; motor < MOTOR_COUNT; ++motor) {
-    electricalRpm[motor] = driver_.average_eRPM(motor);
+    electricalRpm[motor] = driver_.average_eRPM(motor) / 7;
   }
 }
 

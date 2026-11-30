@@ -1,0 +1,9 @@
+#include <BenchYawControl.h>
+
+constexpr bool enableRollControl = true;
+constexpr bool enablePitchControl = true;
+constexpr BenchYawMode yawMode = BenchYawMode::Heading; // Off, Heading, or Rate
+constexpr char logNameFormat[] = "ATT%03u.CSV";
+
+#define ITC_BENCH_SD_LOGGING 1  // 0 = run without SD, 1 = save each run to CSV
+#include <AdrcAttitudeBench.h>

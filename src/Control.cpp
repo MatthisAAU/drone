@@ -4,6 +4,47 @@
 
 namespace itc {
 
+FlightAllocation allocateFlightEffort(const FlightEffort& requested, bool stopAtZeroThrust) {
+  using namespace config;
+  FlightAllocation result;
+  result.commands.valid = false;
+  if (!(WEIGHT_N > 0 && MOTOR_X_M > 0 && MOTOR_Y_M > 0 &&
+        YAW_TORQUE_PER_THRUST_M > 0 && THRUST_N_PER_RAW_DSHOT_SQ > 0) ||
+      MOTOR_IDLE_COMMAND < 48 || FLIGHT_MAX_COMMAND <= MOTOR_IDLE_COMMAND ||
+      FLIGHT_MAX_COMMAND > 2047) {
+    return result;
+  }
+
+  const double common = requested.collectiveWeight * WEIGHT_N / 4;
+  const double roll = requested.rollNm / (4 * MOTOR_Y_M);
+  const double pitch = requested.pitchNm / (4 * MOTOR_X_M);
+  const double yaw = requested.yawNm / (4 * YAW_TORQUE_PER_THRUST_M);
+  const double thrust[MOTOR_COUNT] = {
+      common + roll - pitch - yaw, common - roll - pitch + yaw, // FL, FR
+      common + roll + pitch + yaw, common - roll + pitch - yaw  // RL, RR
+  };
+
+  MotorCommands commands;
+  double allocated[MOTOR_COUNT];
+  for (unsigned i = 0; i < MOTOR_COUNT; ++i) {
+    if (!isfinite(thrust[i])) return result;
+    const double raw = sqrt(fmax(thrust[i], 0.0) / THRUST_N_PER_RAW_DSHOT_SQ);
+    const double limited = fmin(fmax(raw, MOTOR_IDLE_COMMAND), FLIGHT_MAX_COMMAND);
+    const uint16_t command = stopAtZeroThrust && thrust[i] <= 0 ? 0 : uint16_t(lround(limited));
+    commands.value[i] = command;
+    allocated[i] = THRUST_N_PER_RAW_DSHOT_SQ * command * command;
+  }
+
+  const double fl = allocated[0], fr = allocated[1];
+  const double rl = allocated[2], rr = allocated[3];
+  result.allocated.collectiveWeight = (fl + fr + rl + rr) / WEIGHT_N;
+  result.allocated.rollNm = MOTOR_Y_M * (fl - fr + rl - rr);
+  result.allocated.pitchNm = MOTOR_X_M * (-fl - fr + rl + rr);
+  result.allocated.yawNm = YAW_TORQUE_PER_THRUST_M * (-fl + fr + rl - rr);
+  result.commands = commands;
+  return result;
+}
+
 // ============================================================================
 // PART 1: TRANSLATE THE PILOT'S STICKS INTO TARGETS
 // ============================================================================
@@ -154,7 +195,7 @@ const Attitude& AttitudeEstimator::update(const ImuSample& measurement, float el
   const float* rotation = state_.filtered.gyroDps;
   integrate(rotation[0], -rotation[1], -rotation[2],
       -acceleration[0], acceleration[1], acceleration[2], elapsedSeconds);
-
+  
   state_.valid = isfinite(state_.rollDeg) && isfinite(state_.pitchDeg) && isfinite(state_.yawDeg);
   return state_;
 }
@@ -249,7 +290,6 @@ void AttitudeEstimator::integrate(float gx,float gy,float gz,float ax,float ay,f
   state_.rollDeg = atan2(q0*q1 + q2*q3, 0.5f - q1*q1 - q2*q2)*57.29577951; //degrees
   state_.pitchDeg = -asin(clampValue(-2.0f * (q1*q3 - q0*q2),-0.999999,0.999999))*57.29577951; //degrees
   state_.yawDeg = -atan2(q1*q2 + q0*q3, 0.5f - q2*q2 - q3*q3)*57.29577951; //degrees
-
 }
 
 } // namespace itc
