@@ -9,11 +9,8 @@ namespace itc {
 
 Imu::Imu() = default;
 
-<<<<<<< HEAD
-bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool enableDlpf) {
-=======
-bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool useBenchGyroRange) {
->>>>>>> david/main
+bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz,
+               bool useBenchGyroRange, bool enableDlpf) {
   started_ = false;
   hasSample_ = false;
   pinMode(config::IMU_CS, OUTPUT);
@@ -242,13 +239,8 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 // PART 2: VL53L1X -- distance along the beam, then vertical height
 // ============================================================================
 
-<<<<<<< HEAD
-bool RangeSensor::begin() {
-       
-=======
 bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
   maxHeightM_ = maxHeightM;
->>>>>>> david/main
   Wire1.setSCL(config::RANGE_SCL);
   Wire1.setSDA(config::RANGE_SDA);
   Wire1.begin();
@@ -260,11 +252,7 @@ bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
   // Start the next configuration step only if the preceding one succeeded.
   state_.started = device_.init()
       && device_.setDistanceMode(VL53L1X::Long)
-<<<<<<< HEAD
-       && device_.setMeasurementTimingBudget(config::RANGE_BUDGET_US);
-=======
       && device_.setMeasurementTimingBudget(timingBudgetUs);
->>>>>>> david/main
 
   if (state_.started) {
     device_.startContinuous(config::RANGE_PERIOD_MS);
