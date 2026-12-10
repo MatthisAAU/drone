@@ -40,6 +40,16 @@ void FlightApp::begin() {
     Serial.println("Range unavailable: height invalid");
   }
 
+  // The barometer is optional: without it the fusion uses the range sensor alone.
+  const bool barometerStarted = barometer_.begin();
+  if (barometerStarted) {
+    Serial.println("BMP280 ready on Wire1");
+  } else {
+    Serial.println("Barometer unavailable: no dropout bridging");
+  }
+  Serial.print("Height controller input: ");
+  Serial.println(config::ALT_FUSION_ENABLED ? "fused range + barometer" : "range sensor only");
+
   const bool receiverStarted = receiver_.begin();
   if (receiverStarted) {
     Serial.println("CRSF ready on Serial5");
@@ -98,16 +108,32 @@ void FlightApp::update() {
       uint32_t(micros() - estimatorStartUs));
 
   // STEP 4 -- Check whether the distance sensor has a new measurement.
+    // STEP 4 -- Check whether the distance sensor has a new measurement.
   const uint32_t rangeReadStartUs = micros();
   const RangeState& heightReading = range_.update(measuredAttitude, rangeReadStartUs);
+
+  // STEP 4b -- Barometer (every 40 ms) and range + barometer fusion.
+  // The estimator only recalculates when one of the two has a NEW reading.
+  const BarometerState& baroReading = barometer_.update(micros());
   const uint32_t timeAfterSensorsUs = micros();
+  const AltitudeEstimate& fusedHeight = altitude_.update(
+      heightReading, baroReading, timeAfterSensorsUs);
   const uint32_t rangeReadDurationUs = uint32_t(timeAfterSensorsUs - rangeReadStartUs);
   timing_.maxRangeUs = max(timing_.maxRangeUs, rangeReadDurationUs);
 
   // Check age AFTER reading the sensors. A newly acquired reading must not be
   // compared with the earlier cycle-start time, or it could appear "from the future".
-  const bool heightMeasurementUsable = usableHeight(
+  // Config.h ALT_FUSION_ENABLED chooses which height the controller receives.
+  const bool rangeHeightUsable = usableHeight(
       heightReading, measuredAttitude, timeAfterSensorsUs);
+  const bool fusedHeightUsable = usableFusedHeight(
+      fusedHeight, measuredAttitude, timeAfterSensorsUs);
+  const bool heightMeasurementUsable =
+      config::ALT_FUSION_ENABLED ? fusedHeightUsable : rangeHeightUsable;
+  const float controllerHeightM =
+      config::ALT_FUSION_ENABLED ? fusedHeight.heightM : heightReading.heightM;
+  const uint32_t controllerHeightUs =
+      config::ALT_FUSION_ENABLED ? fusedHeight.sampleUs : heightReading.acceptedUs;
   const MotorStatus motorStatus = motors_.status();
 
   // STEP 5 -- Run height feedback in mode 3, or preview it in mode 0.
@@ -118,8 +144,8 @@ void FlightApp::update() {
 
     heightController_.update(
         timeAfterSensorsUs,
-        heightReading.acceptedUs,
-        heightReading.heightM,
+        controllerHeightUs,
+        controllerHeightM,
         requestedHeightM,
         heightMeasurementUsable,
         motorStatus.armed,
@@ -138,7 +164,7 @@ void FlightApp::update() {
   controlProposal.ready = imuReady_ && receiver_.started()
       && measuredAttitude.valid && controllerHealthy;
   controlProposal.heightReady = heightMeasurementUsable && !heightController_.faulted();
-  controlProposal.heightSampleUs = heightReading.acceptedUs;
+  controlProposal.heightSampleUs = controllerHeightUs;
 
   // Keep the START time here: a slow/stalled sensor read must not make old work
   // appear fresh merely because it has finally finished.
@@ -270,6 +296,12 @@ void FlightApp::captureMavlinkDiagnostics(
   telemetry_.addValue("height_m", heightUsable ? height.heightM : NAN);
   telemetry_.addValue("rng_stat", height.status);
 
+  const AltitudeEstimate& fused = altitude_.state();
+  telemetry_.addValue("hf_m", fused.heightM);           // fused height (always shown)
+  telemetry_.addValue("hf_ok", usableFusedHeight(fused, attitude, micros()));
+  telemetry_.addValue("hf_w", fused.weight);             // range weight w = w_height * q
+  telemetry_.addValue("hf_baro", fused.baroCorrM);       // barometer aligned to range
+
   // 2. Calibrated sensor-axis values before the attitude estimator's filtering.
   telemetry_.addValue("ax_g", measurement.accelG[0]);
   telemetry_.addValue("ay_g", measurement.accelG[1]);
@@ -365,7 +397,8 @@ void FlightApp::printStartupInformation() {
       "height_valid,range_status,rpm_FL,rpm_FR,rpm_RL,rpm_RR,"
       "cmd_FL,cmd_FR,cmd_RL,cmd_RR,max_loop_us,max_range_us,overruns,"
       "height_request_m,height_target_m,vz_mps,height_collective,height_stage,ground_m,"
-      "max_imu_us,max_estimator_us,max_work_us,control_hz");
+            "max_imu_us,max_estimator_us,max_work_us,control_hz,"
+      "fused_m,fused_ok,baro_corr_m,w_range,q_range,bridging");
 }
 
 void FlightApp::printTelemetry(const RcState& pilotCommands, const Attitude& measuredAttitude) {
@@ -384,12 +417,16 @@ void FlightApp::printTelemetry(const RcState& pilotCommands, const Attitude& mea
   // Build one comma-separated line in memory, then send it only if USB has room.
   // The % placeholders describe the corresponding values listed underneath.
   // Keeping one buffered write avoids waiting on USB in the control cycle.
-  char line[560];
+    const AltitudeEstimate& fused = altitude_.state();
+  const bool fusedUsable = usableFusedHeight(fused, measuredAttitude, micros());
+
+  char line[640];
   const int numberOfCharacters = snprintf(
       line, sizeof(line),
       "%lu,%u,%u,%u,%.2f,%.2f,%.3f,%.3f,%u,%u,"
       "%.1f,%.1f,%.1f,%.1f,%u,%u,%u,%u,%lu,%lu,%lu,"
-      "%.3f,%.3f,%.3f,%.3f,%u,%.3f,%lu,%lu,%lu,%.1f\n",
+            "%.3f,%.3f,%.3f,%.3f,%u,%.3f,%lu,%lu,%lu,%.1f,"
+      "%.3f,%u,%.3f,%.3f,%.3f,%u\n",
       (unsigned long)millis(),
       unsigned(pilotCommands.valid), unsigned(motorStatus.armed), unsigned(pilotCommands.throttleUs),
       measuredAttitude.rollDeg, measuredAttitude.pitchDeg,
@@ -403,7 +440,9 @@ void FlightApp::printTelemetry(const RcState& pilotCommands, const Attitude& mea
       heightController_.requestedM, heightController_.targetM, heightController_.velocityMps,
       heightController_.collective, unsigned(heightController_.stage), heightController_.groundM,
       (unsigned long)timing_.maxImuReadUs, (unsigned long)timing_.maxEstimatorUs,
-      (unsigned long)timing_.maxWorkUs, timing_.controlHz);
+            (unsigned long)timing_.maxWorkUs, timing_.controlHz,
+      fused.heightM, unsigned(fusedUsable), fused.baroCorrM,
+      fused.weight, fused.quality, unsigned(fused.bridging));
 
   const bool lineFitsBuffer = numberOfCharacters > 0 && numberOfCharacters < int(sizeof(line));
   if (Serial && lineFitsBuffer && Serial.availableForWrite() >= numberOfCharacters) {

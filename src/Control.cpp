@@ -135,6 +135,16 @@ bool usableHeight(const RangeState& heightReading, const Attitude& attitude, uin
       && freshTimestamp(currentTimeUs, heightReading.acceptedUs, config::RANGE_STALE_US);
 }
 
+bool usableFusedHeight(const AltitudeEstimate& estimate, const Attitude& attitude, uint32_t currentTimeUs) {
+  // The estimator limits barometer-only bridging to ALT_BRIDGE_MAX_US itself.
+  // Here we only check that the estimate is valid, recent, and the tilt is acceptable.
+  return estimate.valid
+      && isfinite(estimate.heightM)
+      && attitude.valid
+      && fabsf(attitude.rollDeg) <= config::MAX_TILT_DEG
+      && fabsf(attitude.pitchDeg) <= config::MAX_TILT_DEG
+      && freshTimestamp(currentTimeUs, estimate.sampleUs, config::RANGE_STALE_US);
+}
 // ============================================================================
 // PART 5: ATTITUDE ESTIMATOR -- first smooth readings, then fuse them
 // ============================================================================

@@ -224,6 +224,7 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 // ============================================================================
 
 bool RangeSensor::begin() {
+       
   Wire1.setSCL(config::RANGE_SCL);
   Wire1.setSDA(config::RANGE_SDA);
   Wire1.begin();
@@ -235,7 +236,7 @@ bool RangeSensor::begin() {
   // Start the next configuration step only if the preceding one succeeded.
   state_.started = device_.init()
       && device_.setDistanceMode(VL53L1X::Long)
-      && device_.setMeasurementTimingBudget(config::RANGE_PERIOD_MS * 1000);
+       && device_.setMeasurementTimingBudget(config::RANGE_BUDGET_US);
 
   if (state_.started) {
     device_.startContinuous(config::RANGE_PERIOD_MS);
@@ -326,7 +327,7 @@ bool Barometer::begin() {
     device_.setSampling(Adafruit_BMP280::MODE_NORMAL,
                         Adafruit_BMP280::SAMPLING_X2,    // temperature
                         Adafruit_BMP280::SAMPLING_X16,   // pressure
-                        Adafruit_BMP280::FILTER_X16,
+                        Adafruit_BMP280::FILTER_X4,
                         Adafruit_BMP280::STANDBY_MS_1);
   }
   return state_.started;

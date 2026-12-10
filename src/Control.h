@@ -3,6 +3,8 @@
 #include "Config.h"
 #include "Types.h"
 #include "HeightController.h"
+#include "AltitudeEstimator.h"
+
 
 namespace itc {
 
@@ -57,4 +59,6 @@ MotorCommands benchCommands(float collectiveThrottle, bool throttleAboveMinimum)
 // May the height controller still use the latest accepted measurement?
 bool usableHeight(const RangeState& heightReading, const Attitude& attitude, uint32_t currentTimeUs);
 
+// The same question for the fused range + barometer estimate (AltitudeEstimator.h).
+bool usableFusedHeight(const AltitudeEstimate& estimate, const Attitude& attitude, uint32_t currentTimeUs);
 } // namespace itc

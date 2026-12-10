@@ -90,7 +90,7 @@ constexpr uint32_t RANGE_STALE_US = 200000;    // Height mode stops after 0.20 s
 // ============================================================================
 constexpr uint32_t CONTROL_PERIOD_US = 1000; // Target: 1000 control updates per second.
 constexpr uint32_t RANGE_POLL_US = 5000;      // Check for a new range reading 200 times/s.
-constexpr uint32_t RANGE_PERIOD_MS = 50;     // Sensor produces 20 range readings/s.
+constexpr uint32_t RANGE_PERIOD_MS = 100;     // Sensor produces 20 range readings/s.
 constexpr uint32_t RPM_PERIOD_US = 10000;    // Collect RPM 100 times/s.
 constexpr uint32_t PRINT_PERIOD_MS = 100;    // Print diagnostics 10 times/s.
 
@@ -178,12 +178,71 @@ constexpr uint8_t BARO_I2C_ADDRESS = 0x76;
 constexpr uint32_t BARO_POLL_US = 40000;       // Read every 40 ms 
 constexpr float BARO_SEA_LEVEL_HPA = 1013.25f; // sealevel pressure for the altitude formula.
 
+constexpr bool ALT_FUSION_ENABLED = false;
+
+// Range filter: rate limiter. Like a low-pass with tau = 1/K (0.1 s),
+// but never faster than K * B (1 m/s).
+constexpr float ALT_RATE_K_PER_S = 10.0f;
+constexpr float ALT_RATE_STEP_M = 0.10f;
+
+// Jump rejection: a reading more than ALT_JUMP_M away is ignored until
+// ALT_PERSIST_SAMPLES consistent readings confirm it (4 at 20 Hz = 0.2 s).
+constexpr float ALT_JUMP_M = 0.25f;
+constexpr unsigned ALT_PERSIST_SAMPLES = 4;
+constexpr float ALT_PERSIST_TOL_M = 0.05f;
+
+// "Steady": spread of the last 20 accepted readings (1 s) at most 5 cm.
+// Only then is the barometer offset tracked.
+constexpr unsigned ALT_STABLE_SAMPLES = 20;
+constexpr float ALT_STABLE_RANGE_M = 0.05f;
+
+// Quality factor q: full trust below SPREAD_GOOD, none above SPREAD_BAD.
+// q changes at most from 0 to 1 within ALT_Q_RAMP_S (smooth hand-over).
+constexpr float ALT_SPREAD_GOOD_M = 0.10f;
+constexpr float ALT_SPREAD_BAD_M = 0.40f;
+constexpr float ALT_Q_RAMP_S = 0.5f;
+
+// The range sensor counts as active this long after its last accepted reading.
+constexpr uint32_t RANGE_PERIOD_MS = 40;      // 25 readings/s (max in Long mode)
+constexpr uint32_t RANGE_BUDGET_US = 33000;   // must be >= 4 ms shorter than the period
+constexpr unsigned ALT_STABLE_SAMPLES = 25;   // keeps the "steady" window at 1 s
+constexpr uint32_t ALT_RANGE_HOLD_US = 200000;
+
+// Barometer low-pass and offset tracking.
+constexpr float ALT_BARO_TAU_S = 0.5f;
+constexpr float ALT_OFFSET_TAU_S = 3.0f;
+constexpr float ALT_OFFSET_TRACK_MAX_M = 1.8f;
+
+// Sigmoid hand-over by height: 50/50 at 1.8 m (RangeSensor rejects > 2.0 m).
+constexpr float ALT_H0_M = 1.8f;
+constexpr float ALT_K_PER_M = 8.0f;
+
+// Maximum time the barometer may bridge a range dropout on its own.
+constexpr uint32_t ALT_BRIDGE_MAX_US = 2000000;
 
 
 
 // A mistake here should fail compilation rather than start motors during calibration.
 static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,
               "Calibrate only in sensor bench mode.");
+
+// Index 0 = servo of motor 1, index 1 = servo of motor 2.
+// Pins 36/37 are both on FlexPWM2 submodule 3 (DShot uses submodules 0..2).
+constexpr uint8_t TILT_SERVO_PINS[2] = {37, 36};     // PWM signal
+constexpr uint8_t TILT_FEEDBACK_PINS[2] = {39, 38};  // A15, A14: max 3.3 V!
+constexpr float TILT_PWM_HZ = 50.0f;                 // standard servo frame
+// Start NARROW; widen only after the mechanical end stops are known.
+constexpr float TILT_MIN_US = 1100.0f;
+constexpr float TILT_MAX_US = 1900.0f;
+constexpr float TILT_CENTRE_US = 1500.0f;
+constexpr float TILT_RAMP_US_PER_S = 400.0f;         // max pulse change per second
+
+static_assert(TILT_MIN_US < TILT_CENTRE_US && TILT_CENTRE_US < TILT_MAX_US,
+              "Tilt centre must lie between the limits.");
+static_assert(TILT_MIN_US >= 500.0f && TILT_MAX_US <= 2500.0f,
+              "Tilt pulse limits outside the usual servo range.");
+
+
 
 } // namespace config
 } // namespace itc
