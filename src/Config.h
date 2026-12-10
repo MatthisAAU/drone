@@ -90,7 +90,7 @@ constexpr uint32_t RANGE_STALE_US = 200000;    // Height mode stops after 0.20 s
 // ============================================================================
 constexpr uint32_t CONTROL_PERIOD_US = 1000; // Target: 1000 control updates per second.
 constexpr uint32_t RANGE_POLL_US = 5000;      // Check for a new range reading 200 times/s.
-constexpr uint32_t RANGE_PERIOD_MS = 100;     // Sensor produces 20 range readings/s.
+constexpr uint32_t RANGE_PERIOD_MS = 40;     // Sensor produces 20 range readings/s.
 constexpr uint32_t RPM_PERIOD_US = 10000;    // Collect RPM 100 times/s.
 constexpr uint32_t PRINT_PERIOD_MS = 100;    // Print diagnostics 10 times/s.
 
@@ -193,7 +193,7 @@ constexpr float ALT_PERSIST_TOL_M = 0.05f;
 
 // "Steady": spread of the last 20 accepted readings (1 s) at most 5 cm.
 // Only then is the barometer offset tracked.
-constexpr unsigned ALT_STABLE_SAMPLES = 20;
+constexpr unsigned ALT_STABLE_SAMPLES = 25;
 constexpr float ALT_STABLE_RANGE_M = 0.05f;
 
 // Quality factor q: full trust below SPREAD_GOOD, none above SPREAD_BAD.
@@ -203,9 +203,9 @@ constexpr float ALT_SPREAD_BAD_M = 0.40f;
 constexpr float ALT_Q_RAMP_S = 0.5f;
 
 // The range sensor counts as active this long after its last accepted reading.
-constexpr uint32_t RANGE_PERIOD_MS = 40;      // 25 readings/s (max in Long mode)
+     // 25 readings/s (max in Long mode)
 constexpr uint32_t RANGE_BUDGET_US = 33000;   // must be >= 4 ms shorter than the period
-constexpr unsigned ALT_STABLE_SAMPLES = 25;   // keeps the "steady" window at 1 s
+   
 constexpr uint32_t ALT_RANGE_HOLD_US = 200000;
 
 // Barometer low-pass and offset tracking.
