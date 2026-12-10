@@ -34,6 +34,7 @@ inline float clampValue(float value, float minimum, float maximum) {
 struct ImuSample {
   float accelG[3] = {};
   float gyroDps[3] = {};
+  uint8_t gyroClipMask = 0; // Raw full-scale rail reached, bits X/Y/Z.
   float magRawUt[3] = {NAN, NAN, NAN}; // Before user calibration, in sensor axes.
   float magUt[3] = {NAN, NAN, NAN};    // (raw - bias) * scale, microteslas.
   bool magValid = false;             // Ready, finite and no magnetic overflow.
@@ -85,6 +86,9 @@ struct MotorCommands {
 
 // NAN means "no usable number yet"; it must never be treated as zero height.
 struct RangeState {
+  uint32_t resultUs = 0, results = 0, pollErrors = 0, polls = 0;
+  bool resultAccepted = false, resultTimedOut = false;
+  uint8_t resultBusStatus = 0;
   float slantM = NAN;      // Distance along the sensor's beam.
   float rawHeightM = NAN;  // Vertical distance after correcting for tilt.
   float heightM = NAN;     // Smoothed vertical distance.

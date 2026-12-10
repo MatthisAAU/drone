@@ -103,14 +103,16 @@ struct HeightController {
       float requestedHeightM,
       bool measurementUsable,
       bool armed,
-      bool armSwitchOff) {
+      bool armSwitchOff,
+      float ceilingM = HEIGHT_SETPOINT_MAX_M,
+      float outputLimit = HEIGHT_THROTTLE_MAX) {
 
     // 1. The arm switch OFF action resets the controller, including any fault.
     if (armSwitchOff) {
       reset();
       return 0;
     }
-    requestedM = heightClamp(requestedHeightM, 0, HEIGHT_SETPOINT_MAX_M);
+    requestedM = heightClamp(requestedHeightM, 0, ceilingM);
 
     // 2. Never calculate an active motor output while disarmed.
     if (!armed) {
@@ -184,7 +186,7 @@ struct HeightController {
 
     // 7. Move the target gradually. The sensor cannot physically reach zero
     // metres while the vehicle is resting on landing gear or hulls.
-    const float reachableTargetM = heightClamp(requestedM, groundM, HEIGHT_SETPOINT_MAX_M);
+    const float reachableTargetM = heightClamp(requestedM, groundM, ceilingM);
     targetM = heightApproach(targetM, reachableTargetM, HEIGHT_TARGET_SLEW_MPS * sampleSeconds);
     const float heightErrorM = targetM - measuredHeightM;
 
@@ -201,7 +203,7 @@ struct HeightController {
     const float minimumAllowedThrottle = fmaxf(
         0, collective - HEIGHT_THROTTLE_SLEW_PER_S * sampleSeconds);
     const float maximumAllowedThrottle = fminf(
-        HEIGHT_THROTTLE_MAX, collective + HEIGHT_THROTTLE_SLEW_PER_S * sampleSeconds);
+        outputLimit, collective + HEIGHT_THROTTLE_SLEW_PER_S * sampleSeconds);
     const float candidateThrottle = throttleWithoutIntegral + candidateIntegral;
 
     // Anti-windup: do not accumulate more error that pushes against an output

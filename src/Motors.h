@@ -14,6 +14,13 @@ class Motors {
   void publishReceiver(const RcState& pilotCommands);
   void publishControl(const ControlFrame& controlProposal);
   MotorStatus status() const;
+  bool latestElectricalRpm(uint32_t (&rpm)[MOTOR_COUNT]) {
+    return driver_.latest_eRPM(rpm, config::RPM_PERIOD_US);
+  }
+  // Consume the ESC averaging window in electrical RPM (UINT32_MAX = no valid reply).
+  void readElectricalRpm(uint32_t (&rpm)[MOTOR_COUNT]) {
+    for (unsigned i = 0; i < MOTOR_COUNT; ++i) rpm[i] = driver_.average_eRPM(i);
+  }
   void readErpm(uint32_t electricalRpm[MOTOR_COUNT]);
 
  private:

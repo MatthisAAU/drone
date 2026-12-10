@@ -1,6 +1,13 @@
 #pragma once
 #include <stdint.h>
 #include <ICM_20948.h>
+
+// Motors directions : 
+// FL ccw
+// FR cw
+// RL cw 
+// RR ccw
+
 // ============================================================================
 // 1. CHOOSE WHAT THE FIRMWARE IS ALLOWED TO DO
 // ============================================================================
@@ -11,7 +18,7 @@
 //
 // These choices take effect when the sketch is compiled, not while it is running.
 #ifndef ITC_OUTPUT_MODE
-#define ITC_OUTPUT_MODE 0
+#define ITC_OUTPUT_MODE 2
 #endif
 
 #if ITC_OUTPUT_MODE < 0 || ITC_OUTPUT_MODE > 3
@@ -28,10 +35,15 @@
 namespace itc {
 namespace config {
 
+
+    // fl 3
+    // fr 4
+    // rl 2
+    // rr 1
 // ============================================================================
 // 2. WIRING -- use FL, FR, RL, RR in EVERY motor array
 // ============================================================================
-constexpr uint8_t MOTOR_PINS[4] = {5, 6, 8, 4};
+constexpr uint8_t MOTOR_PINS[4] = {6, 8, 4, 5};
 
 // ICM-20948 on SPI1. Keep these consistent with your actual wiring.
 constexpr uint8_t IMU_CS = 0;
@@ -75,6 +87,11 @@ constexpr uint8_t RC_THROTTLE = 2;
 constexpr uint8_t RC_YAW = 3;
 constexpr uint8_t RC_ARM = 4;
 constexpr uint8_t RC_AUX = 5;
+constexpr int SERVO_POSITION_1_DEG = 0;
+constexpr int SERVO_POSITION_2_DEG = 160;
+static_assert(SERVO_POSITION_1_DEG >= 0 && SERVO_POSITION_1_DEG <= 180 &&
+              SERVO_POSITION_2_DEG >= 0 && SERVO_POSITION_2_DEG <= 180,
+              "Servo positions must be between 0 and 180 degrees.");
 
 // Radio values are converted into a familiar 1000..2000 convention.
 constexpr uint16_t ARM_HIGH_US = 1650;
@@ -103,8 +120,8 @@ constexpr float ACCEL_LSB_PER_G = 16384.0f;
 constexpr float GYRO_LSB_PER_DPS = 131.0f;
 
 // Measured stationary offsets, in X/Y/Z order. Replace after calibration.
-constexpr float ACCEL_BIAS_G[3] = {-0.01, -0.04, -0.05};
-constexpr float GYRO_BIAS_DPS[3] = {0.76, -0.68, 0.79};
+constexpr float GYRO_BIAS_DPS[3] = {0.86f, -0.81f, 0.89f};
+constexpr float ACCEL_BIAS_G[3] = {0.03f, -0.02f, -0.05f};
 constexpr bool CALIBRATE_IMU_ON_BOOT = false;
 
 constexpr ICM_20948_ACCEL_CONFIG_DLPCFG_e IMU_ACCEL_DLPF = acc_d50bw4_n68bw8;  // ~50 Hz
@@ -112,7 +129,7 @@ constexpr ICM_20948_GYRO_CONFIG_1_DLPCFG_e IMU_GYRO_DLPF = gyr_d51bw2_n73bw3;  /
 
 
 constexpr float ACCEL_FILTER = 0.2f;
-constexpr float GYRO_FILTER = 0.17f;
+constexpr float GYRO_FILTER = 0.19f;
 constexpr float AHRS_BETA = 0.04f; // Strength of accelerometer correction in attitude estimation.
 
 // ============================================================================
@@ -136,18 +153,73 @@ constexpr float YAW_KD = 0.00015f;
 // ============================================================================
 // 7. MOTOR COMMANDS -- a command fraction is NOT a power or RPM fraction
 // ============================================================================
-constexpr float BENCH_MAX_COMMAND = 0.10f;
+constexpr float BENCH_MAX_COMMAND = 1.0f;
 constexpr uint16_t MOTOR_IDLE_COMMAND = 100;
+// Flight allocation: enter measured values before using the physical mixer.
+constexpr double MASS_KG = 2.2;
+
+// removed hulls
+// constexpr double MASS_KG = 1.2;
+// constexpr double IXX_KG_M2 = 0.006409;
+// constexpr double IYY_KG_M2 = 0.009084;
+// constexpr double IZZ_KG_M2 = 0.01438;
+
+constexpr double IXX_KG_M2 = 0.0537;  // Roll
+constexpr double IYY_KG_M2 = 0.0243;  // Pitch
+constexpr double IZZ_KG_M2 = 0.0701;  // Yaw
+
+constexpr double HEIGHT_ADRC_WC = 3.0;
+constexpr double HEIGHT_ADRC_KESO = 2.0;
+constexpr double HEIGHT_ADRC_B0 = 1.0;
+
+constexpr double TILT_ADRC_WC = 7.0;
+constexpr double TILT_ADRC_KESO = 3;
+
+constexpr double YAW_ADRC_WC = 1.0;
+constexpr double YAW_ADRC_KESO = 4;
+
+constexpr double YAW_ADRC_RATE_WC = 2.0;
+constexpr double YAW_ADRC_RATE_KESO = 3;
+
+
+constexpr double HEIGHT_TD_R0 = 0.5;
+constexpr double HEIGHT_TD_H0_S = RANGE_PERIOD_MS * 0.001;
+// constexpr double ANGLE_TD_R0 = 1000.0;
+// constexpr double ANGLE_TD_H0_S = 10.0 * CONTROL_PERIOD_US * 1e-6;
+
+constexpr double MOTOR_X_M = 0.1175; // Centre of mass to shaft, fore-aft.
+constexpr double MOTOR_Y_M = 0.1125; // Centre of mass to shaft, lateral.
+
+constexpr double YAW_TORQUE_PER_THRUST_M = 2.3077e-8 / 1.5715e-6;
+constexpr double THRUST_N_PER_RAW_DSHOT_SQ = 3.678e-6; // Assumes T = a * rawCommand^2.
+
+constexpr uint16_t FLIGHT_MAX_COMMAND = 2000; // Upper end of calibrated range.
+
+// Select the ADRC applied-effort estimate. Commands still use the calibrated DShot model.
+constexpr bool USE_ERPM_EFFORT_FEEDBACK = true;
+constexpr double ROTOR_THRUST_PER_RAD_S_SQ = 1.58e-6;
+constexpr double ROTOR_TORQUE_PER_RAD_S_SQ = 2.27e-8;
+
+// SpeedyBee BLS 60A CURR output. Set to the wired Teensy analog pin after verifying it.
+constexpr int ESC_CURRENT_PIN = 24; // Disabled placeholder.
+constexpr float ESC_CURRENT_MV_PER_AMP = 40.0f; // Betaflight scale 400.
+constexpr float ESC_CURRENT_ZERO_MV = 0.0f;
+constexpr float ESC_CURRENT_DIVIDER_RATIO = 1.0f; // CURR voltage / ADC pin voltage.
 constexpr uint8_t MOTOR_POLE_PAIRS = 7; // Shaft RPM = electrical RPM / pole pairs.
 
+constexpr double WEIGHT_N = MASS_KG * 9.81;
+
+constexpr double ROLL_ADRC_B0 = (180.0 / 3.141592653589793) / IXX_KG_M2;
+constexpr double PITCH_ADRC_B0 = (180.0 / 3.141592653589793) / IYY_KG_M2;
+constexpr double YAW_ADRC_B0 = (180.0 / 3.141592653589793) / IZZ_KG_M2;
 // ============================================================================
 // 8. HEIGHT MEASUREMENT -- all distances are in metres
 // ============================================================================
 // Height refers to the SENSOR optical centre, not the lowest point of the hull.
 constexpr float MIN_SLANT_M = 0.04f;
 constexpr float MAX_SLANT_M = 3.0f;
-constexpr float MAX_HEIGHT_M = 2.0f;
-constexpr float MAX_TILT_DEG = 30.0f;
+constexpr float MAX_HEIGHT_M = 1.0f;
+constexpr float MAX_TILT_DEG = 25.0f;
 constexpr float HEIGHT_FILTER_TAU_S = 0.10f;
 
 // ============================================================================
@@ -226,21 +298,6 @@ constexpr uint32_t ALT_BRIDGE_MAX_US = 2000000;
 static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,
               "Calibrate only in sensor bench mode.");
 
-// Index 0 = servo of motor 1, index 1 = servo of motor 2.
-// Pins 36/37 are both on FlexPWM2 submodule 3 (DShot uses submodules 0..2).
-constexpr uint8_t TILT_SERVO_PINS[2] = {37, 36};     // PWM signal
-constexpr uint8_t TILT_FEEDBACK_PINS[2] = {39, 38};  // A15, A14: max 3.3 V!
-constexpr float TILT_PWM_HZ = 50.0f;                 // standard servo frame
-// Start NARROW; widen only after the mechanical end stops are known.
-constexpr float TILT_MIN_US = 1100.0f;
-constexpr float TILT_MAX_US = 1900.0f;
-constexpr float TILT_CENTRE_US = 1500.0f;
-constexpr float TILT_RAMP_US_PER_S = 400.0f;         // max pulse change per second
-
-static_assert(TILT_MIN_US < TILT_CENTRE_US && TILT_CENTRE_US < TILT_MAX_US,
-              "Tilt centre must lie between the limits.");
-static_assert(TILT_MIN_US >= 500.0f && TILT_MAX_US <= 2500.0f,
-              "Tilt pulse limits outside the usual servo range.");
 
 
 

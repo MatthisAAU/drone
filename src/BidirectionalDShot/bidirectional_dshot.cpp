@@ -70,6 +70,8 @@ typedef struct {
     unsigned long CHECKSUM_ERR_COUNTER = 0;
     unsigned long CHECKSUM_SUCCESS_COUNTER = 0;
     volatile float eRPM_sum;
+    volatile uint32_t latestErpm, latestUs;
+    volatile bool hasErpm;
     volatile uint32_t eRPM_counter;
   } line[MAX_ESC];
   bool decode_flag = false;
@@ -165,6 +167,21 @@ void DshotManager::set_throttle_esc(int i, uint16_t input)
 void DshotManager::start_tx() 
 {
   tx_timer.begin(tx_ISR, TX_WAIT);
+}
+
+bool DshotManager::latest_eRPM(uint32_t (&rpm)[DSHOT_ACTIVE_ESC], uint32_t maxAgeUs) {
+  const uint32_t irqState = __get_primask();
+  __disable_irq();
+  const uint32_t now = micros();
+  bool complete = true;
+  for (unsigned i = 0; i < DSHOT_ACTIVE_ESC; ++i) {
+    auto& line = dshot_comm.line[i];
+    if (now - line.latestUs > maxAgeUs) line.hasErpm = false;
+    complete &= line.hasErpm;
+    rpm[i] = line.latestErpm;
+  }
+  __set_primask(irqState);
+  return complete;
 }
 
 uint32_t DshotManager::average_eRPM(int i)
@@ -338,6 +355,9 @@ uint32_t decode_signal(int i)
   // If we receive the max period, assume motor is not spinning
   if ((fin_sig >> 4) == 0x0fff) {
     reset_array(i);
+    dshot_comm.line[i].latestErpm = 0;
+    dshot_comm.line[i].latestUs = micros();
+    dshot_comm.line[i].hasErpm = true;
     dshot_comm.line[i].eRPM_counter++;
     return 0;
   }
@@ -349,6 +369,9 @@ uint32_t decode_signal(int i)
 
   reset_array(i);
 
+  dshot_comm.line[i].latestErpm = uint32_t(eRPM);
+  dshot_comm.line[i].latestUs = micros();
+  dshot_comm.line[i].hasErpm = true;
   dshot_comm.line[i].eRPM_sum += eRPM;
   dshot_comm.line[i].eRPM_counter++;
   return eRPM;

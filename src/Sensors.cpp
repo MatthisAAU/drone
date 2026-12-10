@@ -9,7 +9,11 @@ namespace itc {
 
 Imu::Imu() = default;
 
+<<<<<<< HEAD
 bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool enableDlpf) {
+=======
+bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool useBenchGyroRange) {
+>>>>>>> david/main
   started_ = false;
   hasSample_ = false;
   pinMode(config::IMU_CS, OUTPUT);
@@ -30,7 +34,7 @@ bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz, bool enableDlp
   if (device_.startupMagnetometer(false) != ICM_20948_Stat_Ok) return false;
   ICM_20948_fss_t fullScale = {};
   fullScale.a = gpm2;
-  fullScale.g = dps250;
+  fullScale.g = useBenchGyroRange ? benchGyroRange : dps250;
   initializationStep_ = "set accelerometer/gyro full-scale ranges";
   if (device_.setFullScale(ICM_20948_Internal_Acc | ICM_20948_Internal_Gyr,
       fullScale) != ICM_20948_Stat_Ok) return false;
@@ -88,6 +92,14 @@ bool Imu::readFresh(ImuSample& measurement) {
   const float accelG[3] = {
       device_.accX() * 0.001f, device_.accY() * 0.001f, device_.accZ() * 0.001f};
   const float gyroDps[3] = {device_.gyrX(), device_.gyrY(), device_.gyrZ()};
+  const int16_t gyroRaw[3] = {device_.agmt.gyr.axes.x, device_.agmt.gyr.axes.y,
+                            device_.agmt.gyr.axes.z};
+  measurement.gyroClipMask = 0;
+  for (unsigned axis = 0; axis < 3; ++axis) {
+    if (gyroRaw[axis] == INT16_MIN || gyroRaw[axis] == INT16_MAX) {
+      measurement.gyroClipMask |= uint8_t(1u << axis);
+    }
+  }
   for (unsigned axis = 0; axis < 3; ++axis) {
     measurement.accelG[axis] = accelG[axis] - config::ACCEL_BIAS_G[axis];
     measurement.gyroDps[axis] = gyroDps[axis] - config::GYRO_BIAS_DPS[axis];
@@ -230,8 +242,13 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 // PART 2: VL53L1X -- distance along the beam, then vertical height
 // ============================================================================
 
+<<<<<<< HEAD
 bool RangeSensor::begin() {
        
+=======
+bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
+  maxHeightM_ = maxHeightM;
+>>>>>>> david/main
   Wire1.setSCL(config::RANGE_SCL);
   Wire1.setSDA(config::RANGE_SDA);
   Wire1.begin();
@@ -243,7 +260,11 @@ bool RangeSensor::begin() {
   // Start the next configuration step only if the preceding one succeeded.
   state_.started = device_.init()
       && device_.setDistanceMode(VL53L1X::Long)
+<<<<<<< HEAD
        && device_.setMeasurementTimingBudget(config::RANGE_BUDGET_US);
+=======
+      && device_.setMeasurementTimingBudget(timingBudgetUs);
+>>>>>>> david/main
 
   if (state_.started) {
     device_.startContinuous(config::RANGE_PERIOD_MS);
@@ -268,8 +289,10 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
   }
   previousPollTimeUs_ = currentTimeUs;
 
+  ++state_.polls;
   const bool newMeasurementReady = device_.dataReady();
   if (device_.last_status != 0) {
+    ++state_.pollErrors;
     accepted_ = false;
     state_.valid = false;
     return state_;
@@ -292,15 +315,19 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
       * cosf(attitude.pitchDeg * DEG_TO_RAD);
 
   // 4. Reject bad status, inappropriate tilt and distances outside our envelope.
-  const bool measurementAcceptable = device_.last_status == 0
-      && !device_.timeoutOccurred()
+  state_.resultUs = currentTimeUs;
+  ++state_.results;
+  state_.resultBusStatus = device_.last_status;
+  state_.resultTimedOut = device_.timeoutOccurred();
+  const bool measurementAcceptable = state_.resultBusStatus == 0
+      && !state_.resultTimedOut
       && device_.ranging_data.range_status == VL53L1X::RangeValid
       && orientationAcceptable
       && state_.slantM >= config::MIN_SLANT_M
       && state_.slantM <= config::MAX_SLANT_M
       && isfinite(state_.rawHeightM)
       && state_.rawHeightM >= 0
-      && state_.rawHeightM <= config::MAX_HEIGHT_M;
+      && state_.rawHeightM <= maxHeightM_;
 
   // 5. Smooth accepted readings. Restart the filter after invalid/stale data
   // rather than dragging an obsolete height into the new measurement.
@@ -316,6 +343,7 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
     state_.acceptedUs = currentTimeUs;
   }
 
+  state_.resultAccepted = measurementAcceptable;
   accepted_ = measurementAcceptable;
   state_.valid = measurementAcceptable;
   return state_;

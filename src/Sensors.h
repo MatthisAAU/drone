@@ -30,11 +30,15 @@ struct MagnetometerCalibration {
 // Estimating angles is a separate job, done by AttitudeEstimator.
 class Imu {
  public:
+  static constexpr auto benchGyroRange = dps1000;
+  static constexpr unsigned benchGyroFullScaleDps = 250u << benchGyroRange;
   Imu();
   // Fast mode is for standalone measurement tests: configurable SPI, DLPF bypass.
   // Default false preserves the flight application's existing configuration.
- bool begin(bool fastMeasurements = false, uint32_t measurementSpiHz = 7000000,
-           bool enableDlpf = false);
+  // useBenchGyroRange: gyro range +-1000 dps instead of +-250 dps (David's ADRC tests).
+  // enableDlpf: IMU internal low-pass filters on (only with fastMeasurements).
+  bool begin(bool fastMeasurements = false, uint32_t measurementSpiHz = 7000000,
+             bool useBenchGyroRange = false, bool enableDlpf = false);
   const char* initializationStep() const { return initializationStep_; }
   const char* statusString() { return device_.statusString(); }
   ImuSample read();
@@ -61,7 +65,12 @@ class Imu {
 // Handles the distance sensor and corrects its reading for vehicle tilt.
 class RangeSensor {
  public:
-  bool begin();
+  bool begin(float maxHeightM = config::MAX_HEIGHT_M,
+             uint32_t timingBudgetUs = config::RANGE_BUDGET_US);
+  // Cached optical rates from the most recent range result (no extra I2C reads).
+  float peakSignalMCPS() const { return device_.ranging_data.peak_signal_count_rate_MCPS; }
+  float ambientMCPS() const { return device_.ranging_data.ambient_count_rate_MCPS; }
+  uint32_t timingBudgetUs() { return device_.getMeasurementTimingBudget(); }
   const RangeState& update(const Attitude& attitude, uint32_t currentTimeUs);
 
   const RangeState& state() const {
@@ -69,6 +78,7 @@ class RangeSensor {
   }
 
  private:
+  float maxHeightM_ = config::MAX_HEIGHT_M;
   VL53L1X device_;
   RangeState state_;
   bool accepted_ = false;

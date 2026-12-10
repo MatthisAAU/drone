@@ -7,6 +7,7 @@
 
 
 namespace itc {
+double thrustFromDshot(uint16_t command);
 
 // This file describes the CONTROL module's public operations.
 // Control.cpp performs only calculations: it never reads a device or drives an ESC.
@@ -52,6 +53,23 @@ Setpoints mapCommands(const RcState& pilotCommands);
 
 // Add/subtract attitude corrections to obtain four separate motor commands.
 MotorCommands mixQuad(float collectiveThrottle, const Effort& corrections);
+
+struct FlightEffort {
+  double collectiveWeight = 0.0; // Total thrust / vehicle weight.
+  double rollNm = 0.0;
+  double pitchNm = 0.0;
+  double yawNm = 0.0;
+};
+
+struct FlightAllocation {
+  MotorCommands commands;
+  FlightEffort allocated; // Estimated from the final integer commands.
+};
+
+// Active flight only. The caller handles STOP through the motor guard.
+FlightEffort estimateRotorEffort(const uint32_t (&electricalRpm)[MOTOR_COUNT]);
+FlightAllocation allocateFlightEffort(const FlightEffort& requested,
+                                     bool stopAtZeroThrust = false);
 
 // The simpler bench mode sends equal, limited throttle to all four motors.
 MotorCommands benchCommands(float collectiveThrottle, bool throttleAboveMinimum);
