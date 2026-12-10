@@ -216,7 +216,8 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 // PART 2: VL53L1X -- distance along the beam, then vertical height
 // ============================================================================
 
-bool RangeSensor::begin() {
+bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
+  maxHeightM_ = maxHeightM;
   Wire1.setSCL(config::RANGE_SCL);
   Wire1.setSDA(config::RANGE_SDA);
   Wire1.begin();
@@ -228,7 +229,7 @@ bool RangeSensor::begin() {
   // Start the next configuration step only if the preceding one succeeded.
   state_.started = device_.init()
       && device_.setDistanceMode(VL53L1X::Long)
-      && device_.setMeasurementTimingBudget(config::RANGE_PERIOD_MS * 1000);
+      && device_.setMeasurementTimingBudget(timingBudgetUs);
 
   if (state_.started) {
     device_.startContinuous(config::RANGE_PERIOD_MS);
@@ -253,8 +254,10 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
   }
   previousPollTimeUs_ = currentTimeUs;
 
+  ++state_.polls;
   const bool newMeasurementReady = device_.dataReady();
   if (device_.last_status != 0) {
+    ++state_.pollErrors;
     accepted_ = false;
     state_.valid = false;
     return state_;
@@ -275,15 +278,19 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
       * cosf(attitude.pitchDeg * DEG_TO_RAD);
 
   // 4. Reject bad status, inappropriate tilt and distances outside our envelope.
-  const bool measurementAcceptable = device_.last_status == 0
-      && !device_.timeoutOccurred()
+  state_.resultUs = currentTimeUs;
+  ++state_.results;
+  state_.resultBusStatus = device_.last_status;
+  state_.resultTimedOut = device_.timeoutOccurred();
+  const bool measurementAcceptable = state_.resultBusStatus == 0
+      && !state_.resultTimedOut
       && device_.ranging_data.range_status == VL53L1X::RangeValid
       && orientationAcceptable
       && state_.slantM >= config::MIN_SLANT_M
       && state_.slantM <= config::MAX_SLANT_M
       && isfinite(state_.rawHeightM)
       && state_.rawHeightM >= 0
-      && state_.rawHeightM <= config::MAX_HEIGHT_M;
+      && state_.rawHeightM <= maxHeightM_;
 
   // 5. Smooth accepted readings. Restart the filter after invalid/stale data
   // rather than dragging an obsolete height into the new measurement.
@@ -299,6 +306,7 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
     state_.acceptedUs = currentTimeUs;
   }
 
+  state_.resultAccepted = measurementAcceptable;
   accepted_ = measurementAcceptable;
   state_.valid = measurementAcceptable;
   return state_;

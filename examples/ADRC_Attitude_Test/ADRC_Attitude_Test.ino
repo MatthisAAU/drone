@@ -6,4 +6,6 @@ constexpr BenchYawMode yawMode = BenchYawMode::Heading; // Off, Heading, or Rate
 constexpr char logNameFormat[] = "ATT%03u.CSV";
 
 #define ITC_BENCH_SD_LOGGING 1  // 0 = run without SD, 1 = save each run to CSV
+#define ITC_BENCH_HEIGHT_CONTROL 0
+#define ITC_BENCH_HEIGHT_PREVIEW 1  // Fly manual collective and log the equivalent height loop.
 #include <AdrcAttitudeBench.h>

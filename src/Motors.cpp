@@ -63,7 +63,9 @@ MotorStatus Motors::status() const {
 
 void Motors::readErpm(uint32_t electricalRpm[MOTOR_COUNT]) {
   for (unsigned motor = 0; motor < MOTOR_COUNT; ++motor) {
-    electricalRpm[motor] = driver_.average_eRPM(motor) / 7;
+    const uint32_t erpm = driver_.average_eRPM(motor);
+    // Preserve missing telemetry. Valid readings are shaft RPM for seven pole pairs.
+    electricalRpm[motor] = erpm == UINT32_MAX ? UINT32_MAX : erpm / config::MOTOR_POLE_PAIRS;
   }
 }
 

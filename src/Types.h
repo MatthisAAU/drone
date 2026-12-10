@@ -86,6 +86,9 @@ struct MotorCommands {
 
 // NAN means "no usable number yet"; it must never be treated as zero height.
 struct RangeState {
+  uint32_t resultUs = 0, results = 0, pollErrors = 0, polls = 0;
+  bool resultAccepted = false, resultTimedOut = false;
+  uint8_t resultBusStatus = 0;
   float slantM = NAN;      // Distance along the sensor's beam.
   float rawHeightM = NAN;  // Vertical distance after correcting for tilt.
   float heightM = NAN;     // Smoothed vertical distance.

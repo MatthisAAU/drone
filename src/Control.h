@@ -5,6 +5,7 @@
 #include "HeightController.h"
 
 namespace itc {
+double thrustFromDshot(uint16_t command);
 
 // This file describes the CONTROL module's public operations.
 // Control.cpp performs only calculations: it never reads a device or drives an ESC.
@@ -64,6 +65,7 @@ struct FlightAllocation {
 };
 
 // Active flight only. The caller handles STOP through the motor guard.
+FlightEffort estimateRotorEffort(const uint32_t (&electricalRpm)[MOTOR_COUNT]);
 FlightAllocation allocateFlightEffort(const FlightEffort& requested,
                                      bool stopAtZeroThrust = false);
 

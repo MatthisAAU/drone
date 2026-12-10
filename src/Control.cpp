@@ -4,12 +4,71 @@
 
 namespace itc {
 
+// Rear-left ascending staircase, tare-corrected newtons per motor.
+// At 48 the shaft was stationary. The 2000 endpoint is the ramp top hold.
+struct ThrustPoint { uint16_t command; double newtons; };
+static constexpr ThrustPoint thrustCurve[] = {
+  {48, 0}, {100, 0.05414}, {200, 0.29137}, {300, 0.68349},
+  {400, 1.20310}, {500, 1.76886}, {600, 2.45785}, {700, 3.11879},
+  {800, 3.68003}, {900, 4.38460}, {1000, 5.14790}, {1100, 5.85665},
+  {1200, 6.64924}, {1300, 7.51921}, {1400, 8.13779}, {1500, 9.06994},
+  {1600, 9.68045}, {1700, 10.17691}, {1800, 10.92978}, {1900, 11.37498},
+  {2000, 12.053}
+};
+static constexpr unsigned pointCount = sizeof(thrustCurve) / sizeof(thrustCurve[0]);
+
+double thrustFromDshot(uint16_t command) {
+  if (command <= thrustCurve[0].command) return 0;
+  for (unsigned i = 1; i < pointCount; ++i) {
+    const auto& lo = thrustCurve[i-1];
+    const auto& hi = thrustCurve[i];
+    if (command <= hi.command)
+      return lo.newtons + (hi.newtons - lo.newtons) * (command - lo.command)
+                          / (hi.command - lo.command);
+  }
+  return thrustCurve[pointCount-1].newtons;
+}
+
+static double dshotFromThrust(double newtons) {
+  if (newtons <= 0) return 0;
+  for (unsigned i = 1; i < pointCount; ++i) {
+    const auto& lo = thrustCurve[i-1];
+    const auto& hi = thrustCurve[i];
+    if (newtons <= hi.newtons)
+      return lo.command + (hi.command - lo.command) * (newtons - lo.newtons)
+                          / (hi.newtons - lo.newtons);
+  }
+  return thrustCurve[pointCount-1].command;
+}
+
+static FlightEffort effortFromThrust(const double (&thrust)[MOTOR_COUNT], double yawArm) {
+  using namespace config;
+  const double fl = thrust[0], fr = thrust[1], rl = thrust[2], rr = thrust[3];
+  FlightEffort result;
+  result.collectiveWeight = (fl + fr + rl + rr) / WEIGHT_N;
+  result.rollNm = MOTOR_Y_M * (fl - fr + rl - rr);
+  result.pitchNm = MOTOR_X_M * (-fl - fr + rl + rr);
+  result.yawNm = yawArm * (-fl + fr + rl - rr);
+  return result;
+}
+
+FlightEffort estimateRotorEffort(const uint32_t (&electricalRpm)[MOTOR_COUNT]) {
+  using namespace config;
+  static_assert(MOTOR_POLE_PAIRS > 0, "Electrical RPM requires a positive pole-pair count.");
+  double thrust[MOTOR_COUNT];
+  for (unsigned i = 0; i < MOTOR_COUNT; ++i) {
+    const double omega = electricalRpm[i] * (6.283185307179586 / (60.0 * MOTOR_POLE_PAIRS));
+    thrust[i] = ROTOR_THRUST_PER_RAD_S_SQ * omega * omega;
+  }
+  return effortFromThrust(thrust, ROTOR_TORQUE_PER_RAD_S_SQ / ROTOR_THRUST_PER_RAD_S_SQ);
+}
+
 FlightAllocation allocateFlightEffort(const FlightEffort& requested, bool stopAtZeroThrust) {
   using namespace config;
   FlightAllocation result;
   result.commands.valid = false;
   if (!(WEIGHT_N > 0 && MOTOR_X_M > 0 && MOTOR_Y_M > 0 &&
-        YAW_TORQUE_PER_THRUST_M > 0 && THRUST_N_PER_RAW_DSHOT_SQ > 0) ||
+        YAW_TORQUE_PER_THRUST_M > 0) ||
       MOTOR_IDLE_COMMAND < 48 || FLIGHT_MAX_COMMAND <= MOTOR_IDLE_COMMAND ||
       FLIGHT_MAX_COMMAND > 2047) {
     return result;
@@ -28,19 +87,14 @@ FlightAllocation allocateFlightEffort(const FlightEffort& requested, bool stopAt
   double allocated[MOTOR_COUNT];
   for (unsigned i = 0; i < MOTOR_COUNT; ++i) {
     if (!isfinite(thrust[i])) return result;
-    const double raw = sqrt(fmax(thrust[i], 0.0) / THRUST_N_PER_RAW_DSHOT_SQ);
+    const double raw = dshotFromThrust(thrust[i]);
     const double limited = fmin(fmax(raw, MOTOR_IDLE_COMMAND), FLIGHT_MAX_COMMAND);
     const uint16_t command = stopAtZeroThrust && thrust[i] <= 0 ? 0 : uint16_t(lround(limited));
     commands.value[i] = command;
-    allocated[i] = THRUST_N_PER_RAW_DSHOT_SQ * command * command;
+    allocated[i] = thrustFromDshot(command);
   }
 
-  const double fl = allocated[0], fr = allocated[1];
-  const double rl = allocated[2], rr = allocated[3];
-  result.allocated.collectiveWeight = (fl + fr + rl + rr) / WEIGHT_N;
-  result.allocated.rollNm = MOTOR_Y_M * (fl - fr + rl - rr);
-  result.allocated.pitchNm = MOTOR_X_M * (-fl - fr + rl + rr);
-  result.allocated.yawNm = YAW_TORQUE_PER_THRUST_M * (-fl + fr + rl - rr);
+  result.allocated = effortFromThrust(allocated, YAW_TORQUE_PER_THRUST_M);
   result.commands = commands;
   return result;
 }

@@ -7,6 +7,7 @@ namespace cfg = itc::config;
 
 static_assert(ITC_OUTPUT_MODE == 1 || ITC_OUTPUT_MODE == 2,
               "Select ITC output mode 1 or 2 for this motor test.");
+constexpr bool enabledMotors[MOTOR_COUNT] = {true, false, true, false};  // FL, FR, RL, RR
 constexpr uint16_t lowDshotCommand = 150;
 
 Receiver radio;
@@ -32,7 +33,9 @@ void loop() {
   const bool run = rc.valid && rc.armUs >= cfg::ARM_HIGH_US
       && rc.throttleUs > cfg::THROTTLE_LOW_US && motors.status().armed;
   if (run) {
-    for (uint16_t& command : frame.commands.value) command = lowDshotCommand;
+    for (unsigned motor = 0; motor < MOTOR_COUNT; ++motor) {
+      frame.commands.value[motor] = enabledMotors[motor] ? lowDshotCommand : 0;
+    }
     motors.publishReceiver(rc);
     motors.publishControl(frame);
   } else {

@@ -41,6 +41,7 @@ public:
     void set_frame_callback(void (*callback)());
 	void set_throttle_esc(int i, uint16_t input);
 	uint32_t average_eRPM(int i);
+    bool latest_eRPM(uint32_t (&rpm)[DSHOT_ACTIVE_ESC], uint32_t maxAgeUs);
 };
 
 void DMA_init(int i);
