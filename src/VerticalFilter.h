@@ -7,49 +7,19 @@
 
 namespace itc {
 
-// ============================================================================
-// VERTICAL COMPLEMENTARY FILTER: fused height (sigmoid blend) + Madgwick a_z
-// ============================================================================
-// Second stage of the height estimator (option A: distance to whatever is below):
-//
-//   AltitudeEstimator  -> h_m   drift-free height (range + barometer, sigmoid);
-//                               by default heightFastM, i.e. WITHOUT stage-1 low-passes
-//   Madgwick attitude  -> a_z   fast vertical acceleration, but drifts when integrated
-//   this filter        -> h, v  low frequencies from h_m, high frequencies from a_z
-//
-// Three states: height h, vertical velocity v, accelerometer bias b.
-//   prediction  (every IMU step):  h += v*dt,  v += (a_z - b)*dt
-//   correction  (measurement h_m): e = h_m - LP(h)   (LP only if h_m is the smoothed heightM)
-//                                  h += k1*e*dt,  v += k2*e*dt,  b -= k3*e*dt
-// LP(h) is only used with the smoothed heightM (useFastMeasurement = false): then h
-// passes through the same first-order lag (tau = 0.1 s) as h_m, so like is compared
-// with like. With heightFastM (default) there is no lag and LP(h) = h.
-// With k1 = 3w, k2 = 3w^2, k3 = w^3 all three error poles lie at s = -w.
-// Without bias estimation: k1 = 2w, k2 = w^2, k3 = 0 (the classic 2nd-order CF).
-//
-// Finite state machine (mode):
-//   WaitForHeight --(valid measurement)--> Tracking
-//   Tracking      --(no valid measurement)--> Coasting   (accelerometer only)
-//   Coasting      --(valid measurement)--> Tracking
-//   Coasting      --(longer than coastMaxUs)--> WaitForHeight (estimate invalid)
-//   any           --(attitude invalid or tilt too large)--> WaitForHeight
-//   Tracking: |e| > jumpResetM -> the surface below changed (box, step):
-//             h is shifted by e at once instead of being pulled over slowly.
-//
-// Like AltitudeEstimator.h, this file contains no Arduino calls, so the same
-// code runs in a desktop test with logged or simulated data.
+// Stage 2 of the height estimator: complementary filter.
+//   input:  heightFastM from AltitudeEstimator (stage 1, no low-passes) + Madgwick attitude
+//   output: height h, vertical velocity v, accelerometer bias b
+//   predict: h += v*dt + a*dt^2/2,  v += a*dt,  a = a_z - b
+//   correct: e = h_m - h;  h += k1*e*dt,  v += k2*e*dt,  b -= k3*e*dt
+//   k1 = 3w, k2 = 3w^2, k3 = w^3 (all error poles at s = -w)
+// Modes: WaitForHeight -> Tracking <-> Coasting (IMU only, max 0.5 s) -> WaitForHeight
 
 constexpr float GRAVITY_MPS2 = 9.80665f;
 constexpr float VF_DEG_TO_RAD = 0.017453292519943f;
 
-// Vertical ("up") acceleration in m/s^2 from the Madgwick attitude and the
-// filtered accelerometer. 0 when standing still or flying at constant speed.
-// Uses the same axis signs as AttitudeEstimator::update(): (-ax, ay, az).
-// The world vertical ("up") in the body frame (x forward, y left, z up,
-// pitch > 0 = nose up, roll > 0 = right side down) is
-//   g_b = [sin(pitch), cos(pitch)*sin(roll), cos(pitch)*cos(roll)],
-// so the specific force along "up" is the dot product g_b . f_b, and
-// a_z = g * (g_b . f_b - 1). The x sign of the sensor is flipped (-ax).
+// a_z = g * (g_b . f_b - 1),  g_b = [sin(pitch), cos(pitch)sin(roll), cos(pitch)cos(roll)]
+// Body axes x forward, y left, z up; the sensor x sign is flipped (-ax).
 inline float verticalAccelMps2(const Attitude& attitude) {
   const float roll = attitude.rollDeg * VF_DEG_TO_RAD;
   const float pitch = attitude.pitchDeg * VF_DEG_TO_RAD;
@@ -60,45 +30,33 @@ inline float verticalAccelMps2(const Attitude& attitude) {
   return (upG - 1.0f) * GRAVITY_MPS2;
 }
 
-enum class VerticalMode : uint8_t {
-  WaitForHeight = 0,  // no usable height yet: output invalid
-  Tracking = 1,       // prediction + correction with the fused height
-  Coasting = 2,       // prediction only (short measurement gap)
-};
+enum class VerticalMode : uint8_t { WaitForHeight = 0, Tracking = 1, Coasting = 2 };
 
 struct VerticalFilterSettings {
-  float omegaRadS = 2.0f;           // w: crossover between measurement and accelerometer
-  bool estimateBias = true;         // 3rd state b (recommended: removes a_z offsets)
-  float jumpResetM = 0.25f;         // |e| above this = new surface below -> re-centre
-  uint32_t coastMaxUs = 500000;     // accelerometer alone for at most 0.5 s
-  uint32_t measurementMaxAgeUs = 100000;  // a fused height older than this is "missing"
-  float maxTiltDeg = 30.0f;         // above this, a_z is not trusted
-  float maxBiasMps2 = 1.5f;         // clamp of the bias estimate
-  float maxDtS = 0.02f;             // larger steps (stalls) are clamped
-  // true: use AltitudeEstimate::heightFastM (stage 1 WITHOUT its low-passes).
-  //       The filter itself smooths, so no lag has to be modelled.
-  // false: use heightM (smoothed, delayed) and model its lag (measurementLagS).
-  bool useFastMeasurement = true;
-  float measurementLagS = 1.0f / config::ALT_RATE_K_PER_S;  // only used if useFast... = false
+  float omegaRadS = 2.0f;                 // crossover: below from h_m, above from a_z
+  float jumpResetM = 0.25f;               // |e| larger = new surface below -> jump
+  uint32_t coastMaxUs = 500000;           // IMU alone for at most 0.5 s
+  uint32_t measurementMaxAgeUs = 100000;  // older fused height counts as missing
+  float maxTiltDeg = 30.0f;               // above this a_z is not trusted
+  float maxBiasMps2 = 1.5f;
+  float maxDtS = 0.02f;                   // clamp dt after a stall
 
-  float lagS() const { return useFastMeasurement ? 0.0f : measurementLagS; }
-
-  float k1() const { return estimateBias ? 3.0f * omegaRadS : 2.0f * omegaRadS; }
-  float k2() const { return estimateBias ? 3.0f * omegaRadS * omegaRadS : omegaRadS * omegaRadS; }
-  float k3() const { return estimateBias ? omegaRadS * omegaRadS * omegaRadS : 0.0f; }
+  float k1() const { return 3.0f * omegaRadS; }
+  float k2() const { return 3.0f * omegaRadS * omegaRadS; }
+  float k3() const { return omegaRadS * omegaRadS * omegaRadS; }
 };
 
 struct VerticalEstimate {
-  float heightM = NAN;        // filtered distance to whatever is below. USE THIS.
-  float velocityMps = 0;      // vertical speed, up positive
-  float biasMps2 = 0;         // estimated accelerometer offset along "up"
-  float accelUpMps2 = 0;      // a_z used in this step (before bias removal)
-  float measurementM = NAN;   // fused height h_m used in this step (sigmoid blend)
-  float innovationM = 0;      // e = h_m - h before the correction
-  uint32_t resets = 0;        // number of surface-jump re-centres since start
-  uint32_t sampleUs = 0;      // time of this step
+  float heightM = NAN;      // USE THIS
+  float velocityMps = 0;    // up positive
+  float biasMps2 = 0;
+  float accelUpMps2 = 0;    // a_z of this step
+  float measurementM = NAN; // h_m of this step
+  float innovationM = 0;    // e = h_m - h
+  uint32_t resets = 0;      // surface jumps since start
+  uint32_t sampleUs = 0;
   VerticalMode mode = VerticalMode::WaitForHeight;
-  bool valid = false;         // heightM may be used
+  bool valid = false;
 };
 
 class VerticalComplementaryFilter {
@@ -110,35 +68,81 @@ class VerticalComplementaryFilter {
   const VerticalEstimate& state() const { return out_; }
   const VerticalFilterSettings& settings() const { return settings_; }
 
-  // Call on EVERY control cycle (1 kHz) with the newest attitude and the newest
-  // AltitudeEstimator result. dtS = time since the previous call in seconds.
+  // Call every control cycle (1 kHz).
   const VerticalEstimate& update(const Attitude& attitude, const AltitudeEstimate& fused,
                                  float dtS, uint32_t nowUs) {
     const VerticalFilterSettings& s = settings_;
-    const float dt = (dtS > 0.0f && dtS < s.maxDtS) ? dtS : (dtS > 0.0f ? s.maxDtS : 0.0f);
+    const float dt = dtS <= 0.0f ? 0.0f : (dtS > s.maxDtS ? s.maxDtS : dtS);
 
-    // ---- 1. Inputs: is a_z trustworthy, is the fused height usable? ----
-    const bool attitudeOk = attitude.valid
+    // 1. Inputs
+    const bool tiltOk = attitude.valid
         && fabsf(attitude.rollDeg) <= s.maxTiltDeg && fabsf(attitude.pitchDeg) <= s.maxTiltDeg;
-    const float accelUp = attitudeOk ? verticalAccelMps2(attitude) : 0.0f;
-    const bool accelOk = attitudeOk && isfinite(accelUp);
-    const float measurement = s.useFastMeasurement ? fused.heightFastM : fused.heightM;
-    const bool measurementOk = fused.valid && isfinite(measurement)
+    const float accelUp = tiltOk ? verticalAccelMps2(attitude) : 0.0f;
+    const bool accelOk = tiltOk && isfinite(accelUp);
+    const float hm = fused.heightFastM;
+    const bool measOk = fused.valid && isfinite(hm)
         && uint32_t(nowUs - fused.sampleUs) <= s.measurementMaxAgeUs;
 
     out_.sampleUs = nowUs;
     out_.accelUpMps2 = accelOk ? accelUp : 0.0f;
-    out_.measurementM = measurementOk ? measurement : NAN;
+    out_.measurementM = measOk ? hm : NAN;
     out_.innovationM = 0.0f;
 
-    // ---- 2. Finite state machine ----
+    // 2. Mode logic
     if (!accelOk) {
-      // Without a trustworthy a_z the filter cannot predict: start again later.
-      enter(VerticalMode::WaitForHeight);
-      return publish();
+      mode_ = VerticalMode::WaitForHeight;
+    } else if (mode_ == VerticalMode::WaitForHeight) {
+      if (measOk) { h_ = hm; v_ = 0.0f; mode_ = VerticalMode::Tracking; }
+    } else {
+      predict(accelUp, dt);
+      if (measOk) {
+        mode_ = VerticalMode::Tracking;
+        correct(hm, dt);
+      } else if (mode_ == VerticalMode::Tracking) {
+        mode_ = VerticalMode::Coasting;
+        coastStartUs_ = nowUs;
+      } else if (uint32_t(nowUs - coastStartUs_) > s.coastMaxUs) {
+        mode_ = VerticalMode::WaitForHeight;
+      }
     }
 
-    switch (mode_) {
-      case VerticalMode::WaitForHeight:
-        if (measurementOk) {
-          //
+    // 3. Output
+    out_.mode = mode_;
+    out_.valid = mode_ != VerticalMode::WaitForHeight && isfinite(h_);
+    out_.heightM = out_.valid ? h_ : NAN;
+    out_.velocityMps = out_.valid ? v_ : 0.0f;
+    out_.biasMps2 = b_;
+    return out_;
+  }
+
+ private:
+  VerticalFilterSettings settings_;
+  VerticalEstimate out_;
+  VerticalMode mode_ = VerticalMode::WaitForHeight;
+  float h_ = 0.0f, v_ = 0.0f, b_ = 0.0f;
+  uint32_t coastStartUs_ = 0;
+
+  void predict(float accelUp, float dt) {
+    const float a = accelUp - b_;
+    h_ += v_ * dt + 0.5f * a * dt * dt;
+    v_ += a * dt;
+  }
+
+  void correct(float hm, float dt) {
+    const VerticalFilterSettings& s = settings_;
+    const float e = hm - h_;
+    out_.innovationM = e;
+    if (fabsf(e) > s.jumpResetM) {  // new surface below: jump, keep v and b
+      h_ = hm;
+      ++out_.resets;
+      return;
+    }
+    h_ += s.k1() * e * dt;
+    v_ += s.k2() * e * dt;
+    b_ -= s.k3() * e * dt;
+    if (b_ > s.maxBiasMps2) b_ = s.maxBiasMps2;
+    if (b_ < -s.maxBiasMps2) b_ = -s.maxBiasMps2;
+  }
+};
+
+} // namespace itc
