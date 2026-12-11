@@ -258,26 +258,21 @@ constexpr float BARO_SEA_LEVEL_HPA = 1013.25f; // sealevel pressure for the alti
 
 constexpr bool ALT_FUSION_ENABLED = false;
 
-// Range filter: rate limiter. Like a low-pass with tau = 1/K (0.1 s),
-// but never faster than K * B (1 m/s).
-constexpr float ALT_RATE_K_PER_S = 10.0f;
-constexpr float ALT_RATE_STEP_M = 0.10f;
-
-// Jump rejection: a reading more than ALT_JUMP_M away is ignored until
-// ALT_PERSIST_SAMPLES consistent readings confirm it (4 at 20 Hz = 0.2 s).
+// Single-outlier filter (stage 1). Fast real motion is NOT limited any more:
+// the complementary filter (stage 2) checks it against the IMU.
+// A reading more than ALT_JUMP_M away from the previous accepted reading is
+// held back once. If the NEXT reading confirms it (within ALT_CONFIRM_TOL_M),
+// it is a new surface/level and is accepted; otherwise it was a single wrong echo.
 constexpr float ALT_JUMP_M = 0.25f;
-constexpr unsigned ALT_PERSIST_SAMPLES = 4;
-constexpr float ALT_PERSIST_TOL_M = 0.05f;
+constexpr float ALT_CONFIRM_TOL_M = 0.10f;
 
-// "Steady": spread of the last 20 accepted readings (1 s) at most 5 cm.
+// "Steady": spread of the last 25 accepted readings (1 s) at most 5 cm.
 // Only then is the barometer offset tracked.
 constexpr unsigned ALT_STABLE_SAMPLES = 25;
 constexpr float ALT_STABLE_RANGE_M = 0.05f;
 
-// Quality factor q: full trust below SPREAD_GOOD, none above SPREAD_BAD.
-// q changes at most from 0 to 1 within ALT_Q_RAMP_S (smooth hand-over).
-constexpr float ALT_SPREAD_GOOD_M = 0.10f;
-constexpr float ALT_SPREAD_BAD_M = 0.40f;
+// Range weight q: 1 while the range sensor delivers, 0 after a dropout.
+// q changes at most from 0 to 1 within ALT_Q_RAMP_S (smooth hand-over to the barometer).
 constexpr float ALT_Q_RAMP_S = 0.5f;
 
 // The range sensor counts as active this long after its last accepted reading.
@@ -291,8 +286,9 @@ constexpr float ALT_BARO_TAU_S = 0.5f;
 constexpr float ALT_OFFSET_TAU_S = 3.0f;
 constexpr float ALT_OFFSET_TRACK_MAX_M = 1.8f;
 
-// Sigmoid hand-over by height: 50/50 at 1.8 m (RangeSensor rejects > 2.0 m).
-constexpr float ALT_H0_M = 1.8f;
+// Sigmoid hand-over by height: 50/50 at 2.4 m (VL53L1X Long mode is clean up to
+// at least 2.1 m indoors, see log CF0001). Above it the barometer takes over.
+constexpr float ALT_H0_M = 2.4f;
 constexpr float ALT_K_PER_M = 8.0f;
 
 // Maximum time the barometer may bridge a range dropout on its own.
