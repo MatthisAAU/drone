@@ -12,6 +12,12 @@
 
 namespace itc {
 
+// The I2C bus selected by config::SENSOR_I2C_BUS (ToF and barometer share it).
+inline TwoWire& sensorBus() {
+  return config::SENSOR_I2C_BUS == 0 ? Wire
+       : (config::SENSOR_I2C_BUS == 2 ? Wire2 : Wire1);
+}
+
 // Offsets measured while the IMU is stationary and level. Array order is X/Y/Z.
 struct ImuCalibration {
   float accelBiasG[3] = {};
@@ -85,7 +91,7 @@ class RangeSensor {
   uint32_t previousPollTimeUs_ = 0;
   uint32_t previousFilterTimeUs_ = 0;
 };
-// Reads air pressure and temperature from the BMP280 on Wire1.
+// Reads air pressure and temperature from the BMP280 on sensorBus().
 class Barometer {
  public:
   bool begin();
@@ -96,7 +102,7 @@ class Barometer {
   }
 
  private:
-  Adafruit_BMP280 device_{&Wire1};
+  Adafruit_BMP280 device_{&sensorBus()};
   BarometerState state_;
   uint32_t previousPollTimeUs_ = 0;
 };

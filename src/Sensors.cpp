@@ -241,12 +241,12 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 
 bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
   maxHeightM_ = maxHeightM;
-  Wire1.setSCL(config::RANGE_SCL);
-  Wire1.setSDA(config::RANGE_SDA);
-  Wire1.begin();
-  Wire1.setClock(config::RANGE_I2C_HZ);
+  sensorBus().setSCL(config::RANGE_SCL);
+  sensorBus().setSDA(config::RANGE_SDA);
+  sensorBus().begin();
+  sensorBus().setClock(config::RANGE_I2C_HZ);
 
-  device_.setBus(&Wire1);
+  device_.setBus(&sensorBus());
   device_.setTimeout(100);
 
   // Start the next configuration step only if the preceding one succeeded.
@@ -337,12 +337,12 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
   return state_;
 }
 bool Barometer::begin() {
-  // The BMP280 shares Wire1 with the VL53L1X. Starting the bus again is
+  // The BMP280 shares the sensor bus with the VL53L1X. Starting the bus again is
   // harmless and lets this class also work on its own in test programs.
-  Wire1.setSCL(config::RANGE_SCL);
-  Wire1.setSDA(config::RANGE_SDA);
-  Wire1.begin();
-  Wire1.setClock(config::RANGE_I2C_HZ);
+  sensorBus().setSCL(config::RANGE_SCL);
+  sensorBus().setSDA(config::RANGE_SDA);
+  sensorBus().begin();
+  sensorBus().setClock(config::RANGE_I2C_HZ);
 
   state_.started = device_.begin(config::BARO_I2C_ADDRESS);
   if (state_.started) {

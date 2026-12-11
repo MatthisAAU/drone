@@ -52,9 +52,15 @@ constexpr uint8_t IMU_MOSI = 26;
 constexpr uint8_t IMU_SCK = 27;
 constexpr uint32_t IMU_SPI_HZ = 1000000; // Main application's SPI bit clock, not sample rate.
 
-// VL53L1X on Wire1. The CRSF receiver uses Serial5, RX21/TX20.
-constexpr uint8_t RANGE_SCL = 16;
-constexpr uint8_t RANGE_SDA = 17;
+// I2C bus of the VL53L1X (ToF) and the BMP280. Change ONLY this number:
+//   0 = Wire  (SCL 19, SDA 18)   <- current wiring
+//   1 = Wire1 (SCL 16, SDA 17)   (old wiring)
+//   2 = Wire2 (SCL 24, SDA 25)
+// The pins follow automatically. The CRSF receiver uses Serial5, RX21/TX20.
+constexpr uint8_t SENSOR_I2C_BUS = 0;
+constexpr uint8_t RANGE_SCL = SENSOR_I2C_BUS == 0 ? 19 : (SENSOR_I2C_BUS == 2 ? 24 : 16);
+constexpr uint8_t RANGE_SDA = SENSOR_I2C_BUS == 0 ? 18 : (SENSOR_I2C_BUS == 2 ? 25 : 17);
+static_assert(SENSOR_I2C_BUS <= 2, "SENSOR_I2C_BUS must be 0, 1 or 2.");
 constexpr uint32_t RANGE_I2C_HZ = 400000;
 constexpr uint32_t USB_BAUD = 500000;
 constexpr uint32_t MAV_BAUD = 115200;
