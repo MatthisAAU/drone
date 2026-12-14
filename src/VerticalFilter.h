@@ -39,6 +39,12 @@ struct VerticalFilterSettings {
   // not bridging). While the barometer carries it, a large e is barometer
   // noise, not a new surface: then only the normal correction (log CF012).
   float jumpMinRangeWeight = 0.5f;
+  // An error this large is never barometer noise but a wrong state (e.g. after a bad
+  // reading): jump to h_m even while the barometer carries it (log NEW059).
+  float bigJumpResetM = 1.0f;
+  // While the range sensor does not carry h_m, do not learn the accelerometer bias
+  // from the barometer (its drift would be learned as bias; NEW059 ran into the limit).
+  bool freezeBiasWithoutRange = true;
   uint32_t coastMaxUs = 500000;           // IMU alone for at most 0.5 s
   uint32_t measurementMaxAgeUs = 100000;  // older fused height counts as missing
   float maxTiltDeg = 30.0f;               // above this a_z is not trusted
@@ -139,14 +145,14 @@ class VerticalComplementaryFilter {
     const VerticalFilterSettings& s = settings_;
     const float e = hm - h_;
     out_.innovationM = e;
-    if (jumpAllowed && fabsf(e) > s.jumpResetM) {  // new surface below: jump, keep v and b
-      h_ = hm;
+    if ((jumpAllowed && fabsf(e) > s.jumpResetM) || fabsf(e) > s.bigJumpResetM) {
+      h_ = hm;  // new surface below (or wrong state): jump, keep v and b
       ++out_.resets;
       return;
     }
     h_ += s.k1() * e * dt;
     v_ += s.k2() * e * dt;
-    b_ -= s.k3() * e * dt;
+    if (jumpAllowed || !s.freezeBiasWithoutRange) b_ -= s.k3() * e * dt;
     if (b_ > s.maxBiasMps2) b_ = s.maxBiasMps2;
     if (b_ < -s.maxBiasMps2) b_ = -s.maxBiasMps2;
   }

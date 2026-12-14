@@ -30,7 +30,7 @@ bool Imu::begin(bool fastMeasurements, uint32_t measurementSpiHz,
   initializationStep_ = "start magnetometer (continuous 100 Hz)";
   if (device_.startupMagnetometer(false) != ICM_20948_Stat_Ok) return false;
   ICM_20948_fss_t fullScale = {};
-  fullScale.a = gpm2;
+  fullScale.a = config::IMU_ACCEL_FULL_SCALE;
   fullScale.g = useBenchGyroRange ? benchGyroRange : dps250;
   initializationStep_ = "set accelerometer/gyro full-scale ranges";
   if (device_.setFullScale(ICM_20948_Internal_Acc | ICM_20948_Internal_Gyr,
@@ -241,6 +241,9 @@ MagnetometerCalibration Imu::calibrateMagnetometer(uint32_t durationMs) {
 
 bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
   maxHeightM_ = maxHeightM;
+  timingBudgetUs_ = timingBudgetUs;
+  beginCalled_ = true;
+  startedUs_ = micros();
   sensorBus().setSCL(config::RANGE_SCL);
   sensorBus().setSDA(config::RANGE_SDA);
   sensorBus().begin();
@@ -336,6 +339,26 @@ const RangeState& RangeSensor::update(const Attitude& attitude, uint32_t current
   state_.valid = measurementAcceptable;
   return state_;
 }
+bool RangeSensor::restartIfSilent(uint32_t currentTimeUs) {
+  if (!beginCalled_) return false;
+  const uint32_t lastActivityUs = state_.results > 0 && uint32_t(state_.resultUs - startedUs_) < 0x80000000u
+      ? state_.resultUs : startedUs_;
+  if (uint32_t(currentTimeUs - lastActivityUs) < config::RANGE_RESTART_US) return false;
+  if (uint32_t(currentTimeUs - lastRestartUs_) < config::RANGE_RESTART_US) return false;
+  lastRestartUs_ = currentTimeUs;
+  device_.stopContinuous();
+  const uint32_t restarts = state_.restarts + 1;
+  const uint32_t results = state_.results, pollErrors = state_.pollErrors, polls = state_.polls;
+  accepted_ = false;
+  state_.valid = false;
+  begin(maxHeightM_, timingBudgetUs_);
+  state_.restarts = restarts;
+  state_.results = results;
+  state_.pollErrors = pollErrors;
+  state_.polls = polls;
+  return true;
+}
+
 bool Barometer::begin() {
   // The BMP280 shares the sensor bus with the VL53L1X. Starting the bus again is
   // harmless and lets this class also work on its own in test programs.
@@ -345,6 +368,9 @@ bool Barometer::begin() {
   sensorBus().setClock(config::RANGE_I2C_HZ);
 
   state_.started = device_.begin(config::BARO_I2C_ADDRESS);
+  // The Adafruit begin() restarts the I2C bus at 100 kHz. Set our speed again,
+  // otherwise every range/baro read takes ~4x longer and stalls the control loop.
+  sensorBus().setClock(config::RANGE_I2C_HZ);
   if (state_.started) {
     // Temperature sampling must stay ON: the chip needs it to correct pressure.
     device_.setSampling(Adafruit_BMP280::MODE_NORMAL,

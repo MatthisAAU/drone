@@ -82,8 +82,10 @@ constexpr uint32_t previewRangeBudgetUs = cfg::RANGE_BUDGET_US;
 uint32_t rangeBudgetReadbackUs = 0;
 BenchHeightAdrc height;
 // Full throttle stick = this height. The range sensor in Short mode reaches ~1.3 m;
-// above that the barometer alone carries the estimate (flagged "degraded").
-constexpr float heightCeilingM = 1.2f;
+// above that the barometer alone carries the estimate (flagged "degraded") and the
+// target is limited to HEIGHT_DEGRADED_CLIMB_M above the last range-sensor height.
+constexpr float heightCeilingM = 1.5f;
+float lastRangeHeightM = NAN;   // last height while the range sensor carried the estimate
 // Height controller input when ITC_BENCH_HEIGHT_SOURCE_CF = 1: the complementary filter
 // output is sampled once per controller period (the ADRC was designed for that period).
 constexpr uint32_t heightPeriodUs = uint32_t(BenchHeightAdrc::period * 1e6 + 0.5);
@@ -492,6 +494,7 @@ void loop() {
       && now - lastFreshUs < cfg::CONTROL_TIMEOUT_US && elapsed < cfg::CONTROL_TIMEOUT_US;
   bool engage = rc.throttleUs > cfg::THROTTLE_LOW_US;
   if (ITC_BENCH_HEIGHT_CONTROL || ITC_BENCH_HEIGHT_PREVIEW) {
+    if (!status.armed) rangeSensor.restartIfSilent(now);  // a restart blocks a few ms: never while armed
     const RangeState& reading = rangeSensor.update(attitude, now);
     const BarometerState& pressure = barometer.update(micros());
     const uint32_t afterRead = micros();
@@ -505,8 +508,11 @@ void loop() {
       heightStampUs = cfHeightStampUs;
       controllerHeightM = cf.heightM;
       frame.heightReady = usableCfHeight(cf, attitude);
-      // Barometer only for a while: do not climb any further until the range sensor is back.
-      if (cf.degraded && height.tracking()) request = fminf(request, float(height.targetM));
+      // Barometer only for a while: climb at most HEIGHT_DEGRADED_CLIMB_M above the last
+      // height the range sensor carried, until it is back.
+      if (cf.valid && !cf.degraded) lastRangeHeightM = cf.heightM;
+      if (cf.degraded && isfinite(lastRangeHeightM))
+        request = fminf(request, lastRangeHeightM + cfg::HEIGHT_DEGRADED_CLIMB_M);
     } else {
       heightStampUs = reading.acceptedUs;
       controllerHeightM = reading.heightM;

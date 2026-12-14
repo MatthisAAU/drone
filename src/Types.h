@@ -98,6 +98,7 @@ struct RangeState {
   bool started = false;
   bool valid = false;
   uint32_t sampleUs = 0;      // Is the most recent range result acceptable?
+  uint32_t restarts = 0;      // automatic restarts after the sensor went silent
 };
 // One barometer result. NAN means "no usable number yet".
 struct BarometerState {

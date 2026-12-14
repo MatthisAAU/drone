@@ -123,7 +123,10 @@ constexpr uint32_t RANGE_POLL_US = 5000;      // Check for a new range reading 2
 // light (datasheet: 1.36 m dark / 1.35 m strong light) and allows a 20 ms
 // timing budget. Long: up to 3.6 m in the dark, only ~0.73 m in strong light.
 constexpr bool RANGE_SHORT_MODE = true;
-constexpr uint32_t RANGE_PERIOD_MS = 24;     // Short: 24 ms -> ~42 readings/s (Long: 40 ms -> 25/s).
+// Short: 20 ms budget + 33 ms period (~30 readings/s). 24 ms was too tight: close to the
+// ground (strong signal) the sensor skipped periods and then stopped completely
+// (tof_mode_test, 14.12.). 33 ms and 40 ms ran stable. Long: 40 ms (25/s).
+constexpr uint32_t RANGE_PERIOD_MS = RANGE_SHORT_MODE ? 33 : 40;
 constexpr uint32_t RPM_PERIOD_US = 10000;    // Collect RPM 100 times/s.
 constexpr uint32_t PRINT_PERIOD_MS = 100;    // Print diagnostics 10 times/s.
 
@@ -148,6 +151,9 @@ constexpr bool MAG_CALIBRATION_ENABLED = true;
 constexpr float MAG_BIAS_UT[3] = {0.058f, -18.799f, 4.74f};
 constexpr float MAG_SCALE[3] = {1.39345f, 1.37093f, 1.56042f};
 
+// Accelerometer range. +-2 g clipped 30-50 % of the samples in flight (logs NEW027/031):
+// the vibration peaks were cut off and the average vertical acceleration read 0.6-0.7 g.
+constexpr ICM_20948_ACCEL_CONFIG_FS_SEL_e IMU_ACCEL_FULL_SCALE = gpm8;
 constexpr ICM_20948_ACCEL_CONFIG_DLPCFG_e IMU_ACCEL_DLPF = acc_d50bw4_n68bw8;  // ~50 Hz
 constexpr ICM_20948_GYRO_CONFIG_1_DLPCFG_e IMU_GYRO_DLPF = gyr_d51bw2_n73bw3;  // ~51 Hz
 
@@ -244,7 +250,7 @@ constexpr double YAW_ADRC_B0 = (180.0 / 3.141592653589793) / IZZ_KG_M2;
 // ============================================================================
 // Height refers to the SENSOR optical centre, not the lowest point of the hull.
 constexpr float MIN_SLANT_M = 0.04f;
-constexpr float MAX_SLANT_M = 1.4f;   // Short mode limit (~1.36 m). Long mode: 3.0f
+constexpr float MAX_SLANT_M = RANGE_SHORT_MODE ? 1.4f : 3.0f;   // Short ~1.36 m, Long ~3 m
 constexpr float MAX_HEIGHT_M = 1.0f;
 constexpr float MAX_TILT_DEG = 25.0f;
 constexpr float HEIGHT_FILTER_TAU_S = 0.10f;
@@ -289,7 +295,7 @@ constexpr float ALT_CONFIRM_TOL_M = 0.10f;
 
 // "Steady": spread of the last 40 accepted readings (~1 s at 42 Hz) at most 5 cm.
 // Only then is the barometer offset tracked.
-constexpr unsigned ALT_STABLE_SAMPLES = 40;   // Long mode (25 Hz): 25
+constexpr unsigned ALT_STABLE_SAMPLES = RANGE_SHORT_MODE ? 30 : 25;   // ~1 s of readings
 constexpr float ALT_STABLE_RANGE_M = 0.05f;
 
 // Range weight q: 1 while the range sensor delivers, 0 after a dropout.
@@ -299,7 +305,13 @@ constexpr float ALT_Q_RAMP_S = 0.5f;
 // The range sensor counts as active this long after its last accepted reading.
 // Timing budget = measuring time of one reading. Minimum: 20 ms in Short mode,
 // 33 ms in Long mode. Must be at least 4 ms shorter than RANGE_PERIOD_MS.
-constexpr uint32_t RANGE_BUDGET_US = 20000;   // Long mode: 33000
+constexpr uint32_t RANGE_BUDGET_US = RANGE_SHORT_MODE ? 20000 : 33000;
+// No new range result for this long -> the sensor is restarted (only where the program
+// allows it, e.g. not while armed: a restart blocks the loop for a few ms).
+constexpr uint32_t RANGE_RESTART_US = 500000;
+// Height control above the range sensor's reach (barometer only, "degraded"):
+// the target may rise at most this far above the last height the range sensor carried.
+constexpr float HEIGHT_DEGRADED_CLIMB_M = 0.3f;
    
 constexpr uint32_t ALT_RANGE_HOLD_US = 200000;
 
@@ -311,8 +323,8 @@ constexpr float ALT_OFFSET_TRACK_MAX_M = 1.8f;
 // Sigmoid hand-over by height: 50/50 at ALT_H0_M. Above it the barometer takes over.
 // Short mode (range ends at ~1.3 m): h0 = 1.2 m, k = 25/m -> w = 0.99 at 1.0 m,
 // 0.5 at 1.2 m, 0.08 at 1.3 m.  Long mode: h0 = 2.4 m, k = 8/m (log CF0001).
-constexpr float ALT_H0_M = 1.2f;
-constexpr float ALT_K_PER_M = 25.0f;
+constexpr float ALT_H0_M = RANGE_SHORT_MODE ? 1.2f : 2.4f;
+constexpr float ALT_K_PER_M = RANGE_SHORT_MODE ? 25.0f : 8.0f;
 
 // Maximum time the barometer may bridge a range dropout on its own.
 // 0 = unlimited: the barometer carries the height until the range sensor is
@@ -355,7 +367,7 @@ constexpr double CAT_MANUAL_YAW_MIX = 0.5;  // manual: share of the stick used f
 // Speed estimate from the IMU. CHECK THE SIGNS ON THE BENCH (see test steps).
 constexpr unsigned CAT_FWD_AXIS = 0;        // accelerometer axis pointing forward
 constexpr double CAT_FWD_SIGN = 1;          // push forward -> accel_forward > 0
-constexpr double CAT_PITCH_SIGN = 1;        // tilt nose down at rest -> accel_forward stays ~0
+constexpr double CAT_PITCH_SIGN = -1;       // logs CAT025/026: raw accel_x = -g*sin(pitch) -> -1 removes it
 constexpr double CAT_HEADING_SIGN = -1;      // turn RIGHT by hand -> heading increases
 constexpr double CAT_FUSION_W = 0.3;        // IMU <-> model crossover [rad/s]
 constexpr double CAT_ZUPT_S = 2.0;          // no thrust this long -> speed = 0, re-measure bias
