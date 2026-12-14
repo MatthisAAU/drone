@@ -35,6 +35,10 @@ enum class VerticalMode : uint8_t { WaitForHeight = 0, Tracking = 1, Coasting = 
 struct VerticalFilterSettings {
   float omegaRadS = 2.0f;                 // crossover: below from h_m, above from a_z
   float jumpResetM = 0.25f;               // |e| larger = new surface below -> jump
+  // Jump resets only while the range sensor carries h_m (weight >= this and
+  // not bridging). While the barometer carries it, a large e is barometer
+  // noise, not a new surface: then only the normal correction (log CF012).
+  float jumpMinRangeWeight = 0.5f;
   uint32_t coastMaxUs = 500000;           // IMU alone for at most 0.5 s
   uint32_t measurementMaxAgeUs = 100000;  // older fused height counts as missing
   float maxTiltDeg = 30.0f;               // above this a_z is not trusted
@@ -57,6 +61,7 @@ struct VerticalEstimate {
   uint32_t sampleUs = 0;
   VerticalMode mode = VerticalMode::WaitForHeight;
   bool valid = false;
+  bool degraded = false;    // height carried by the barometer alone for a while
 };
 
 class VerticalComplementaryFilter {
@@ -87,6 +92,7 @@ class VerticalComplementaryFilter {
     out_.accelUpMps2 = accelOk ? accelUp : 0.0f;
     out_.measurementM = measOk ? hm : NAN;
     out_.innovationM = 0.0f;
+    out_.degraded = measOk && fused.degraded;
 
     // 2. Mode logic
     if (!accelOk) {
@@ -97,7 +103,8 @@ class VerticalComplementaryFilter {
       predict(accelUp, dt);
       if (measOk) {
         mode_ = VerticalMode::Tracking;
-        correct(hm, dt);
+        const bool rangeCarries = fused.weight >= s.jumpMinRangeWeight && !fused.bridging;
+        correct(hm, dt, rangeCarries);
       } else if (mode_ == VerticalMode::Tracking) {
         mode_ = VerticalMode::Coasting;
         coastStartUs_ = nowUs;
@@ -128,11 +135,11 @@ class VerticalComplementaryFilter {
     v_ += a * dt;
   }
 
-  void correct(float hm, float dt) {
+  void correct(float hm, float dt, bool jumpAllowed) {
     const VerticalFilterSettings& s = settings_;
     const float e = hm - h_;
     out_.innovationM = e;
-    if (fabsf(e) > s.jumpResetM) {  // new surface below: jump, keep v and b
+    if (jumpAllowed && fabsf(e) > s.jumpResetM) {  // new surface below: jump, keep v and b
       h_ = hm;
       ++out_.resets;
       return;

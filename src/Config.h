@@ -113,7 +113,11 @@ constexpr uint32_t RANGE_STALE_US = 200000;    // Height mode stops after 0.20 s
 // ============================================================================
 constexpr uint32_t CONTROL_PERIOD_US = 1000; // Target: 1000 control updates per second.
 constexpr uint32_t RANGE_POLL_US = 5000;      // Check for a new range reading 200 times/s.
-constexpr uint32_t RANGE_PERIOD_MS = 40;     // Sensor produces 20 range readings/s.
+// VL53L1X distance mode. Short: max ~1.3 m, but nearly independent of ambient
+// light (datasheet: 1.36 m dark / 1.35 m strong light) and allows a 20 ms
+// timing budget. Long: up to 3.6 m in the dark, only ~0.73 m in strong light.
+constexpr bool RANGE_SHORT_MODE = true;
+constexpr uint32_t RANGE_PERIOD_MS = 24;     // Short: 24 ms -> ~42 readings/s (Long: 40 ms -> 25/s).
 constexpr uint32_t RPM_PERIOD_US = 10000;    // Collect RPM 100 times/s.
 constexpr uint32_t PRINT_PERIOD_MS = 100;    // Print diagnostics 10 times/s.
 
@@ -129,6 +133,14 @@ constexpr float GYRO_LSB_PER_DPS = 131.0f;
 constexpr float GYRO_BIAS_DPS[3] = {0.86f, -0.81f, 0.89f};
 constexpr float ACCEL_BIAS_G[3] = {0.03f, -0.02f, -0.05f};
 constexpr bool CALIBRATE_IMU_ON_BOOT = false;
+
+// Magnetometer (AK09916 in the ICM-20948) hard/soft-iron calibration:
+// magUt = (raw - MAG_BIAS_UT) * MAG_SCALE. Fit with test/calibmag.py on MAG0007.CSV
+// (|m| spread 4.2 %, largest cross term 3.6 % -> diagonal form is enough).
+// Only valid while the IMU and the electronics around it stay where they are.
+constexpr bool MAG_CALIBRATION_ENABLED = true;
+constexpr float MAG_BIAS_UT[3] = {0.058f, -18.799f, 4.74f};
+constexpr float MAG_SCALE[3] = {1.39345f, 1.37093f, 1.56042f};
 
 constexpr ICM_20948_ACCEL_CONFIG_DLPCFG_e IMU_ACCEL_DLPF = acc_d50bw4_n68bw8;  // ~50 Hz
 constexpr ICM_20948_GYRO_CONFIG_1_DLPCFG_e IMU_GYRO_DLPF = gyr_d51bw2_n73bw3;  // ~51 Hz
@@ -223,7 +235,7 @@ constexpr double YAW_ADRC_B0 = (180.0 / 3.141592653589793) / IZZ_KG_M2;
 // ============================================================================
 // Height refers to the SENSOR optical centre, not the lowest point of the hull.
 constexpr float MIN_SLANT_M = 0.04f;
-constexpr float MAX_SLANT_M = 3.0f;
+constexpr float MAX_SLANT_M = 1.4f;   // Short mode limit (~1.36 m). Long mode: 3.0f
 constexpr float MAX_HEIGHT_M = 1.0f;
 constexpr float MAX_TILT_DEG = 25.0f;
 constexpr float HEIGHT_FILTER_TAU_S = 0.10f;
@@ -266,9 +278,9 @@ constexpr bool ALT_FUSION_ENABLED = false;
 constexpr float ALT_JUMP_M = 0.25f;
 constexpr float ALT_CONFIRM_TOL_M = 0.10f;
 
-// "Steady": spread of the last 25 accepted readings (1 s) at most 5 cm.
+// "Steady": spread of the last 40 accepted readings (~1 s at 42 Hz) at most 5 cm.
 // Only then is the barometer offset tracked.
-constexpr unsigned ALT_STABLE_SAMPLES = 25;
+constexpr unsigned ALT_STABLE_SAMPLES = 40;   // Long mode (25 Hz): 25
 constexpr float ALT_STABLE_RANGE_M = 0.05f;
 
 // Range weight q: 1 while the range sensor delivers, 0 after a dropout.
@@ -276,8 +288,9 @@ constexpr float ALT_STABLE_RANGE_M = 0.05f;
 constexpr float ALT_Q_RAMP_S = 0.5f;
 
 // The range sensor counts as active this long after its last accepted reading.
-     // 25 readings/s (max in Long mode)
-constexpr uint32_t RANGE_BUDGET_US = 33000;   // must be >= 4 ms shorter than the period
+// Timing budget = measuring time of one reading. Minimum: 20 ms in Short mode,
+// 33 ms in Long mode. Must be at least 4 ms shorter than RANGE_PERIOD_MS.
+constexpr uint32_t RANGE_BUDGET_US = 20000;   // Long mode: 33000
    
 constexpr uint32_t ALT_RANGE_HOLD_US = 200000;
 
@@ -286,17 +299,62 @@ constexpr float ALT_BARO_TAU_S = 0.5f;
 constexpr float ALT_OFFSET_TAU_S = 3.0f;
 constexpr float ALT_OFFSET_TRACK_MAX_M = 1.8f;
 
-// Sigmoid hand-over by height: 50/50 at 2.4 m (VL53L1X Long mode is clean up to
-// at least 2.1 m indoors, see log CF0001). Above it the barometer takes over.
-constexpr float ALT_H0_M = 2.4f;
-constexpr float ALT_K_PER_M = 8.0f;
+// Sigmoid hand-over by height: 50/50 at ALT_H0_M. Above it the barometer takes over.
+// Short mode (range ends at ~1.3 m): h0 = 1.2 m, k = 25/m -> w = 0.99 at 1.0 m,
+// 0.5 at 1.2 m, 0.08 at 1.3 m.  Long mode: h0 = 2.4 m, k = 8/m (log CF0001).
+constexpr float ALT_H0_M = 1.2f;
+constexpr float ALT_K_PER_M = 25.0f;
 
 // Maximum time the barometer may bridge a range dropout on its own.
-constexpr uint32_t ALT_BRIDGE_MAX_US = 2000000;
+// 0 = unlimited: the barometer carries the height until the range sensor is
+// back (above the range sensor's reach it is the only absolute height).
+// It drifts (logs CF009/CF012: 10-30 cm within ~2 s), so see ALT_DEGRADED_AFTER_US.
+constexpr uint32_t ALT_BRIDGE_MAX_US = 0;
+// After this long without an accepted range reading the height is still valid,
+// but flagged "degraded" (barometer only, less accurate). A controller should
+// then not climb further, but hold or descend slowly until the range sensor is back.
+constexpr uint32_t ALT_DEGRADED_AFTER_US = 500000;
 
 
+// 10. CATAMARAN (water mode) -- values from matlab simulation file
 
+// Convention as in the simulation (FRD): heading and yaw moment positive = turn RIGHT.
+// Only the rear motors push: X = T_RL + T_RR, N = b*(T_RL - T_RR).
+constexpr uint8_t RC_MODE = 6;              // CH7: low = manual, high = auto
+constexpr uint16_t MODE_AUTO_US = 1650;
+
+constexpr double CAT_M11_KG = 2.31;         // m - X_udot (m = 2.10 kg)
+constexpr double CAT_J_KG_M2 = 0.1463;      // I_z - N_rdot
+constexpr double CAT_LEVER_ARM_M = 0.116;   // P.b, rear shaft to centre line
+constexpr double CAT_XU_N_PER_MPS = -6.31;  // P.Xu, surge damping (MEASURE)
+constexpr double CAT_THRUST_MAX_N = 4.0;    // per rear motor, about DShot 850; curve reaches 12 N
+constexpr bool CAT_HEADING_PRIORITY = true; // auto: heading gets its yaw moment first, surge uses what is left
+constexpr double CAT_AUTO_MIN_THROTTLE = 0.05; // auto: throttle below this = both rear motors off
+
+constexpr double CAT_HEADING_WC = 1.5;
+constexpr double CAT_HEADING_KESO = 5;     // as in the script; 6 has more margin (frequency analysis)
+constexpr double CAT_HEADING_B0 = (180.0 / 3.141592653589793) / CAT_J_KG_M2; // heading in degrees, like YAW_ADRC_B0
+
+constexpr double CAT_SPEED_WC = 1.0;        // script 0.5 is too slow
+constexpr double CAT_SPEED_KESO = 6;
+constexpr double CAT_SPEED_B0 = 1.0 / CAT_M11_KG;
+
+constexpr double CAT_YAW_RATE_DPS = 20;     // full yaw stick turns the heading target this fast
+constexpr double CAT_SPEED_MAX_MPS = 0.6;   // full throttle in auto
+constexpr double CAT_MANUAL_YAW_MIX = 0.5;  // manual: share of the stick used for steering
+
+// Speed estimate from the IMU. CHECK THE SIGNS ON THE BENCH (see test steps).
+constexpr unsigned CAT_FWD_AXIS = 0;        // accelerometer axis pointing forward
+constexpr double CAT_FWD_SIGN = 1;          // push forward -> accel_forward > 0
+constexpr double CAT_PITCH_SIGN = 1;        // tilt nose down at rest -> accel_forward stays ~0
+constexpr double CAT_HEADING_SIGN = -1;      // turn RIGHT by hand -> heading increases
+constexpr double CAT_FUSION_W = 0.3;        // IMU <-> model crossover [rad/s]
+constexpr double CAT_ZUPT_S = 2.0;          // no thrust this long -> speed = 0, re-measure bias
+constexpr double CAT_MAG_TAU_S = 2.0;       // heading: gyro for fast changes, compass slower than this
+constexpr double CAT_TILT_TAU_S = 0.5;      // low-pass of the accelerometer for the compass tilt correction
 // A mistake here should fail compilation rather than start motors during calibration.
+constexpr float ESC_CURRENT_FILTER_TAU_S = 0.4f; // low-pass time constant for the current [s]
+constexpr uint8_t ESC_CURRENT_ADC_AVERAGING = 8; // hardware averaging per analogRead (1, 4, 8, 16, 32)
 static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,
               "Calibrate only in sensor bench mode.");
 

@@ -36,8 +36,15 @@ struct AltitudeFusionSettings {
   float offsetTrackMaxM = config::ALT_OFFSET_TRACK_MAX_M;
   float h0M = config::ALT_H0_M;
   float kPerM = config::ALT_K_PER_M;
-  uint32_t bridgeMaxUs = config::ALT_BRIDGE_MAX_US;
-  bool resetQualityOnRestart = true;  // fade the range sensor in again after a gap
+  uint32_t bridgeMaxUs = config::ALT_BRIDGE_MAX_US;   // 0 = unlimited
+  uint32_t degradedAfterUs = config::ALT_DEGRADED_AFTER_US;
+  // Range sensor back after a gap: q jumps straight back to 1 (no fade-in).
+  // A fade-in made h_m SLIDE to the new value, so stage 2 saw a fake
+  // climb/descent instead of a jump (logs CF009, CF012). A real difference is
+  // now one jump in h_m, which stage 2 handles with its jump reset.
+  // q still ramps DOWN smoothly when the range sensor drops out.
+  bool resetQualityOnRestart = false;
+  bool instantRangeReturn = true;
 };
 
 // The estimator's result. NAN means "no usable number".
@@ -59,6 +66,8 @@ struct AltitudeEstimate {
   bool jumpPending = false;      // One far-away reading is waiting for confirmation.
   bool offsetTracking = false;   // The offset was updated in this step.
   bool bridging = false;         // Range inactive; barometer carries the estimate.
+  bool degraded = false;         // Valid, but no range reading for degradedAfterUs:
+                                 // barometer only, may have drifted.
   bool valid = false;            // heightM may be used.
 };
 
@@ -136,7 +145,11 @@ class AltitudeEstimator {
     const float qTarget = rangeActive ? 1.0f : 0.0f;
     const float dtStep = state_.sampleUs == 0 ? 0.0f : secondsBetween(state_.sampleUs, nowUs);
     const float qStep = dtStep / settings_.qRampS;
-    quality_ += clampValue(qTarget - quality_, -qStep, qStep);
+    if (settings_.instantRangeReturn && qTarget > quality_) {
+      quality_ = qTarget;
+    } else {
+      quality_ += clampValue(qTarget - quality_, -qStep, qStep);
+    }
 
     // ---- 5. Weighting and fusion ----
     const float weightHeight = rangeInit_
@@ -148,7 +161,7 @@ class AltitudeEstimator {
     if (isfinite(baroCorr)) {
       height = weight * range_ + (1.0f - weight) * baroCorr;
       heightFast = weight * range_ + (1.0f - weight) * baroFast;
-      const bool bridgeTooLong = !rangeActive
+      const bool bridgeTooLong = settings_.bridgeMaxUs != 0 && !rangeActive
           && uint32_t(nowUs - lastRangeAcceptedUs_) > settings_.bridgeMaxUs;
       valid = isfinite(height) && !bridgeTooLong;
     } else if (rangeActive) {
@@ -177,6 +190,8 @@ class AltitudeEstimator {
     state_.jumpPending = pending_;
     state_.offsetTracking = offsetTracking;
     state_.bridging = !rangeActive && valid;
+    state_.degraded = valid && !rangeActive
+        && uint32_t(nowUs - lastRangeAcceptedUs_) > settings_.degradedAfterUs;
     state_.valid = valid;
     return state_;
   }

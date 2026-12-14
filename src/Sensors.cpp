@@ -251,7 +251,7 @@ bool RangeSensor::begin(float maxHeightM, uint32_t timingBudgetUs) {
 
   // Start the next configuration step only if the preceding one succeeded.
   state_.started = device_.init()
-      && device_.setDistanceMode(VL53L1X::Long)
+      && device_.setDistanceMode(config::RANGE_SHORT_MODE ? VL53L1X::Short : VL53L1X::Long)
       && device_.setMeasurementTimingBudget(timingBudgetUs);
 
   if (state_.started) {

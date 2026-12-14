@@ -60,6 +60,7 @@ struct RcState {
   uint16_t yawUs = 1500;
   uint16_t armUs = 1000;
   uint16_t auxUs = 2000;
+  uint16_t modeUs = 1000;   // CH7: catamaran manual (low) / auto (high)
   uint32_t receivedUs = 0;  // When the last accepted receiver frame arrived.
   bool valid = false;
 };
