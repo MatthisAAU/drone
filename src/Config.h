@@ -53,11 +53,11 @@ constexpr uint8_t IMU_SCK = 27;
 constexpr uint32_t IMU_SPI_HZ = 1000000; // Main application's SPI bit clock, not sample rate.
 
 // I2C bus of the VL53L1X (ToF) and the BMP280. Change ONLY this number:
-//   0 = Wire  (SCL 19, SDA 18)
-//   1 = Wire1 (SCL 16, SDA 17)   (this vehicle)
+//   0 = Wire  (SCL 19, SDA 18)   (this vehicle)
+//   1 = Wire1 (SCL 16, SDA 17)
 //   2 = Wire2 (SCL 24, SDA 25)
 // The pins follow automatically. The CRSF receiver uses Serial5, RX21/TX20.
-constexpr uint8_t SENSOR_I2C_BUS = 0;   // LOCAL test setup (pins 18/19). David's drone: 1 -- do not commit 0
+constexpr uint8_t SENSOR_I2C_BUS = 0;   // the drone: ToF + BMP280 on Wire (SCL 19, SDA 18)
 constexpr uint8_t RANGE_SCL = SENSOR_I2C_BUS == 0 ? 19 : (SENSOR_I2C_BUS == 2 ? 24 : 16);
 constexpr uint8_t RANGE_SDA = SENSOR_I2C_BUS == 0 ? 18 : (SENSOR_I2C_BUS == 2 ? 25 : 17);
 static_assert(SENSOR_I2C_BUS <= 2, "SENSOR_I2C_BUS must be 0, 1 or 2.");
