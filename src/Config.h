@@ -361,6 +361,13 @@ constexpr double CAT_FUSION_W = 0.3;        // IMU <-> model crossover [rad/s]
 constexpr double CAT_ZUPT_S = 2.0;          // no thrust this long -> speed = 0, re-measure bias
 constexpr double CAT_MAG_TAU_S = 2.0;       // heading: gyro for fast changes, compass slower than this
 constexpr double CAT_TILT_TAU_S = 0.5;      // low-pass of the accelerometer for the compass tilt correction
+// Front ESC keep-alive: the BLHeli_S ESCs start beeping (beacon) after some time at zero
+// throttle. While ARMED, the front motors get CAT_FRONT_KICK_CMD for CAT_FRONT_KICK_MS once
+// at arming and then every CAT_FRONT_KICK_PERIOD_MS. That resets the ESC beacon timer.
+// 0 = off. Find the smallest working values on land WITHOUT propellers (48 = zero throttle).
+constexpr uint16_t CAT_FRONT_KICK_CMD = 100;
+constexpr uint32_t CAT_FRONT_KICK_MS = 90;
+constexpr uint32_t CAT_FRONT_KICK_PERIOD_MS = 30000;
 // A mistake here should fail compilation rather than start motors during calibration.
 constexpr float ESC_CURRENT_FILTER_TAU_S = 0.4f; // low-pass time constant for the current [s]
 constexpr uint8_t ESC_CURRENT_ADC_AVERAGING = 8; // hardware averaging per analogRead (1, 4, 8, 16, 32)
@@ -371,4 +378,4 @@ static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,
 
 
 } // namespace config
-} // namespace itc
+} // namespace itc

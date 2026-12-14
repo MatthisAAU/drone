@@ -7,6 +7,7 @@
 #include <Motors.h>
 #include <Receiver.h>
 #include <Sensors.h>
+#include <VerticalFilter.h>
 #if defined(ITC_DISARMED_AUX_SERVOS) && ITC_DISARMED_AUX_SERVOS
 #include <Servos.h>
 itc::FeedbackServo servo1(36, A14);
@@ -27,6 +28,16 @@ bool servoPosition2Selected = false;
 #define ITC_BENCH_HEIGHT_PREVIEW 0
 #endif
 static_assert(!(ITC_BENCH_HEIGHT_PREVIEW && ITC_BENCH_HEIGHT_CONTROL), "Select one height mode.");
+
+// Height used by the height controller (and logged as height_measured_m):
+//   0 = filtered range sensor only (previous behaviour; any range dropout > 0.2 s = height fault)
+//   1 = height estimator: stage 1 (range + barometer, AltitudeEstimator.h) and
+//       stage 2 (complementary filter with the IMU, VerticalFilter.h). The barometer
+//       bridges range dropouts, so they no longer stop the height loop.
+// Both are always computed and logged, so a preview flight shows them side by side.
+#ifndef ITC_BENCH_HEIGHT_SOURCE_CF
+#define ITC_BENCH_HEIGHT_SOURCE_CF 0
+#endif
 using namespace itc;
 namespace cfg = itc::config;
 
@@ -64,11 +75,25 @@ TDOutput tiltReference(TrackingDifferentiator& td, double target, double measure
 Imu imu;
 RangeSensor rangeSensor;
 Barometer barometer;
-AltitudeEstimator altitude;
-constexpr uint32_t previewRangeBudgetUs = 33000; // Same budget as Range_Surface_Test.
+AltitudeEstimator altitude;                 // stage 1: range + barometer
+VerticalComplementaryFilter vertical;       // stage 2: stage 1 + IMU -> height, velocity
+// Must fit the range period (budget <= period - 4 ms). Short mode: 20 ms budget, 24 ms period.
+constexpr uint32_t previewRangeBudgetUs = cfg::RANGE_BUDGET_US;
 uint32_t rangeBudgetReadbackUs = 0;
 BenchHeightAdrc height;
-constexpr float heightCeilingM = 2.0f;
+// Full throttle stick = this height. The range sensor in Short mode reaches ~1.3 m;
+// above that the barometer alone carries the estimate (flagged "degraded").
+constexpr float heightCeilingM = 1.2f;
+// Height controller input when ITC_BENCH_HEIGHT_SOURCE_CF = 1: the complementary filter
+// output is sampled once per controller period (the ADRC was designed for that period).
+constexpr uint32_t heightPeriodUs = uint32_t(BenchHeightAdrc::period * 1e6 + 0.5);
+uint32_t cfHeightStampUs = 0;
+float controllerHeightM = NAN;   // what the height controller received (for the log)
+
+bool usableCfHeight(const VerticalEstimate& cf, const Attitude& att) {
+  return cf.valid && isfinite(cf.heightM) && att.valid
+      && fabsf(att.rollDeg) <= cfg::MAX_TILT_DEG && fabsf(att.pitchDeg) <= cfg::MAX_TILT_DEG;
+}
 
 float heightRequest(uint16_t pulse) {
   return heightCeilingM * clampValue((float(pulse) - cfg::THROTTLE_LOW_US) / (throttleHighUs - cfg::THROTTLE_LOW_US), 0, 1);
@@ -136,6 +161,17 @@ struct RangeLog {
 };
 RangeLog rangeLog[capacity + 2];
 BenchHeightAdrc::StepLog heightSteps[capacity + 2];
+// Height estimator, packed small (RAM1 is nearly full): mm, mm/s, mm/s^2.
+struct EstimatorLog {
+  int16_t hCfMm, vCfMmps, biasMmps2, baroCorrMm;
+  uint8_t weight250;   // range weight w * 250
+  uint8_t flags;       // bit0-1 cf_mode, bit2 cf_valid, bit3 degraded, bit4 bridging
+};
+EstimatorLog estimatorLog[capacity + 2];
+
+int16_t packMm(float metres) {
+  return isfinite(metres) ? int16_t(lroundf(clampValue(metres * 1000.0f, -32000.0f, 32000.0f))) : INT16_MIN;
+}
 #endif
 DMAMEM Row rows[capacity + 2]; // Reserve rows for the stop request and guard confirmation.
 unsigned count = 0;
@@ -168,7 +204,8 @@ bool openLog() {
                     "height_td_rate_mps,height_effort_req_N,height_commit_N,height_wc,height_keso,height_b0,"
                     "height_td_r0,height_td_h0_s,height_period_s,height_preview,height_limited_weight,height_tracking,height_fault,"
                     "range_started,range_polls,range_poll_errors,range_results,range_result_us,range_accepted_us,"
-                    "range_status,range_bus_status,range_timeout,range_result_accepted,range_slant_m,range_raw_height_m,peak_signal_count_rate_MCPS,ambient_count_rate_MCPS,range_budget_readback_us,range_start_period_ms"
+                    "range_status,range_bus_status,range_timeout,range_result_accepted,range_slant_m,range_raw_height_m,peak_signal_count_rate_MCPS,ambient_count_rate_MCPS,range_budget_readback_us,range_start_period_ms,"
+                    "height_source_cf,h_cf_m,v_cf_mps,bias_cf_mps2,baro_corr_m,w_range,cf_mode,cf_valid,cf_degraded,bridging"
 #endif
                     ",erpm_feedback_enabled,erpm_feedback_used,esc_current_adc,esc_current_A");
     return !logFile.getWriteError() && logFile.sync();
@@ -245,6 +282,13 @@ bool saveLog() {
                    unsigned(v.resultTimedOut), unsigned(v.resultAccepted), v.slantM, v.rawHeightM);
     logFile.printf(",%.5f,%.5f,%lu,%lu", d.peakSignalMCPS, d.ambientMCPS,
                    (unsigned long)rangeBudgetReadbackUs, (unsigned long)cfg::RANGE_PERIOD_MS);
+    const auto& e = estimatorLog[i];
+    logFile.printf(",%u", unsigned(ITC_BENCH_HEIGHT_SOURCE_CF));
+    if (e.hCfMm == INT16_MIN) logFile.print(','); else logFile.printf(",%.3f", e.hCfMm * 0.001);
+    logFile.printf(",%.3f,%.3f", e.vCfMmps * 0.001, e.biasMmps2 * 0.001);
+    if (e.baroCorrMm == INT16_MIN) logFile.print(','); else logFile.printf(",%.3f", e.baroCorrMm * 0.001);
+    logFile.printf(",%.3f,%u,%u,%u,%u", e.weight250 / 250.0, unsigned(e.flags & 3u),
+                   unsigned((e.flags >> 2) & 1u), unsigned((e.flags >> 3) & 1u), unsigned((e.flags >> 4) & 1u));
 #endif
     logFile.printf(",%u,%u", unsigned(cfg::USE_ERPM_EFFORT_FEEDBACK), unsigned(r.rpmFeedbackUsed));
     if (r.currentAdc == UINT16_MAX) {
@@ -310,8 +354,20 @@ void captureRow(uint32_t elapsed, bool imuFresh, const RcState& rc,
                          rangeSensor.state().results ? rangeSensor.peakSignalMCPS() : NAN,
                          rangeSensor.state().results ? rangeSensor.ambientMCPS() : NAN, height.tracking(), height.faulted()};
   heightSteps[count - 1] = height.lastStep;
+  {
+    const VerticalEstimate& cf = vertical.state();
+    const AltitudeEstimate& fused = altitude.state();
+    EstimatorLog& e = estimatorLog[count - 1];
+    e.hCfMm = packMm(cf.valid ? cf.heightM : NAN);
+    e.vCfMmps = packMm(cf.velocityMps);
+    e.biasMmps2 = packMm(cf.biasMps2);
+    e.baroCorrMm = packMm(fused.baroCorrM);
+    e.weight250 = uint8_t(lroundf(clampValue(fused.weight, 0.0f, 1.0f) * 250.0f));
+    e.flags = uint8_t((unsigned(cf.mode) & 3u) | (cf.valid ? 4u : 0u)
+        | (cf.degraded ? 8u : 0u) | (fused.bridging ? 16u : 0u));
+  }
   r.targetMm = lroundf(height.targetM * 1000);
-  r.measuredMm = frame.heightReady ? lroundf(rangeSensor.state().heightM * 1000) : -1;
+  r.measuredMm = frame.heightReady && isfinite(controllerHeightM) ? lroundf(controllerHeightM * 1000) : -1;
 #endif
   r.controlEngaged = controlEngaged;
   r.currentAdc = cfg::ESC_CURRENT_PIN < 0 ? UINT16_MAX : analogRead(cfg::ESC_CURRENT_PIN);
@@ -353,6 +409,10 @@ void publishFlightStatus(const RcState& rc, const ControlFrame& frame,
     flightTelemetry.addValue("hf_ok", usableFusedHeight(fused, attitude, micros()));
     flightTelemetry.addValue("hf_w", fused.weight);
     flightTelemetry.addValue("hf_baro", fused.baroCorrM);
+    const auto& cf = vertical.state();
+    flightTelemetry.addValue("hcf_m", cf.valid ? cf.heightM : NAN);
+    flightTelemetry.addValue("hcf_vz", cf.velocityMps);
+    flightTelemetry.addValue("hcf_deg", cf.degraded);
     flightTelemetry.addValue("height_m", frame.heightReady ? rangeSensor.state().heightM : NAN);
     flightTelemetry.addValue("h_req_m", rc.valid ? heightRequest(rc.throttleUs) : NAN);
     flightTelemetry.addValue("h_fault", height.faulted());
@@ -435,10 +495,25 @@ void loop() {
     const RangeState& reading = rangeSensor.update(attitude, now);
     const BarometerState& pressure = barometer.update(micros());
     const uint32_t afterRead = micros();
-    altitude.update(reading, pressure, afterRead);
-    frame.heightSampleUs = reading.acceptedUs;
-    frame.heightReady = usableHeight(reading, attitude, afterRead);
-    height.update(reading.acceptedUs, reading.heightM, heightRequest(rc.throttleUs),
+    const AltitudeEstimate& fused = altitude.update(reading, pressure, afterRead);
+    const VerticalEstimate& cf = vertical.update(attitude, fused, elapsed * 1e-6f, afterRead);
+    float request = heightRequest(rc.throttleUs);
+    uint32_t heightStampUs;
+    if (ITC_BENCH_HEIGHT_SOURCE_CF) {
+      // h_cf is new every cycle; hand it to the controller once per controller period.
+      if (cfHeightStampUs == 0 || afterRead - cfHeightStampUs >= heightPeriodUs) cfHeightStampUs = afterRead;
+      heightStampUs = cfHeightStampUs;
+      controllerHeightM = cf.heightM;
+      frame.heightReady = usableCfHeight(cf, attitude);
+      // Barometer only for a while: do not climb any further until the range sensor is back.
+      if (cf.degraded && height.tracking()) request = fminf(request, float(height.targetM));
+    } else {
+      heightStampUs = reading.acceptedUs;
+      controllerHeightM = reading.heightM;
+      frame.heightReady = usableHeight(reading, attitude, afterRead);
+    }
+    frame.heightSampleUs = heightStampUs;
+    height.update(heightStampUs, controllerHeightM, request,
                   frame.heightReady, status.armed && frame.ready && rc.armUs >= cfg::ARM_HIGH_US,
                   rc.valid && rc.armUs <= cfg::ARM_LOW_US, maxCollectiveWeight);
     frame.ready = frame.ready && freshTimestamp(afterRead, lastFreshUs, cfg::CONTROL_TIMEOUT_US);

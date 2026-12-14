@@ -30,7 +30,9 @@ constexpr double dt = cfg::CONTROL_PERIOD_US * 1e-6; // Main loop, 1 ms.
 constexpr unsigned adrcDivider = 10;                 // Heading and speed ADRC every 10 ms.
 constexpr double Ts = adrcDivider * dt;              // 0.01 s, as in catamaran_params.m.
 constexpr uint16_t throttleHighUs = 2000;
+constexpr unsigned FL = 0, FR = 1;                   // Motor::FrontLeft, Motor::FrontRight (keep-alive only)
 constexpr unsigned RL = 2, RR = 3;                   // Motor::RearLeft, Motor::RearRight
+uint32_t frontKickStartMs = 0;                       // arming time; keep-alive kicks count from here
 constexpr double g = 9.81;
 constexpr double degToRad = 3.141592653589793 / 180.0;
 
@@ -479,6 +481,7 @@ void loop() {
       adrcTick = 0;
       uint32_t discardedErpm[MOTOR_COUNT];
       motors.readErpm(discardedErpm); // Start the telemetry window at arming.
+      frontKickStartMs = millis();
       active = true;
     }
     heading += cfg::CAT_HEADING_SIGN * remainder(attitude.yawDeg - previousYaw, 360.0);
@@ -534,6 +537,13 @@ void loop() {
     }
     frame.commands.value[RL] = commandFromThrust(thrustRL);
     frame.commands.value[RR] = commandFromThrust(thrustRR);
+    // Front ESC keep-alive (see Config.h): a very short non-zero command at arming and then
+    // every CAT_FRONT_KICK_PERIOD_MS resets the ESC beacon timer, so the front motors stay quiet.
+    if (cfg::CAT_FRONT_KICK_CMD > 0
+        && (millis() - frontKickStartMs) % cfg::CAT_FRONT_KICK_PERIOD_MS < cfg::CAT_FRONT_KICK_MS) {
+      frame.commands.value[FL] = cfg::CAT_FRONT_KICK_CMD;
+      frame.commands.value[FR] = cfg::CAT_FRONT_KICK_CMD;
+    }
 
     // What reached the water: measured rotor speed if available (as in Drone).
     double rl = thrustFromDshot(frame.commands.value[RL]);
@@ -611,4 +621,4 @@ void loop() {
     tickUs = micros();
     Serial.println(ITC_BENCH_SD_LOGGING ? "Log saved. Ready: arm again at low throttle." : "SD logging off. Ready: arm again at low throttle.");
   }
-}
+}
