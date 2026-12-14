@@ -8,7 +8,7 @@ namespace itc {
 // Schedules diagnostic packets. It never reads sensors or controls a motor.
 class FlightTelemetry {
  public:
-  static constexpr unsigned MAX_VALUES = 56;
+    static constexpr unsigned MAX_VALUES = 60;  // 56 + 4 height-fusion values
   void begin();
   bool snapshotDue(uint32_t nowMs) const;
   void beginSnapshot(uint32_t nowMs);

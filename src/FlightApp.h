@@ -20,6 +20,9 @@ class FlightApp {
   // Each object keeps the information it needs between calls.
   // The trailing '_' simply means "a variable belonging to this object".
   Imu imu_;
+    
+  Barometer barometer_;          // BMP280; only bridges range-sensor dropouts.
+  AltitudeEstimator altitude_;   // Range + barometer fusion (AltitudeEstimator.h).
   RangeSensor range_;
   Receiver receiver_;
   Motors motors_;

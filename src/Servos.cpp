@@ -6,7 +6,7 @@ FeedbackServo::FeedbackServo(uint8_t outputPin, uint8_t feedbackPin)
     : outputPin_(outputPin), feedbackPin_(feedbackPin) {}
 
 void FeedbackServo::begin(int initialDegrees) {
-  servo_.attach(outputPin_, 500, 2500);
+  servo_.attach(outputPin_, 550, 2400);
   seek(initialDegrees);
 }
 
@@ -22,6 +22,12 @@ void FeedbackServo::calibrate() {
 
 void FeedbackServo::seek(int degrees) {
   servo_.write(constrain(degrees, 0, 180));
+}
+
+float FeedbackServo::degreesFromAdc(float adc) const {
+  if (feedbackAtZero_ == feedbackAt180_) return NAN;
+  const float degrees = (adc - feedbackAtZero_) * 180.0f / (feedbackAt180_ - feedbackAtZero_);
+  return constrain(degrees, 0.0f, 180.0f);
 }
 
 bool FeedbackServo::readPosition(int& degrees) const {

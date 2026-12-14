@@ -51,9 +51,15 @@ constexpr uint8_t IMU_MOSI = 26;
 constexpr uint8_t IMU_SCK = 27;
 constexpr uint32_t IMU_SPI_HZ = 1000000; // Main application's SPI bit clock, not sample rate.
 
-// VL53L1X on Wire1. The CRSF receiver uses Serial5, RX21/TX20.
-constexpr uint8_t RANGE_SCL = 16;
-constexpr uint8_t RANGE_SDA = 17;
+// I2C bus of the VL53L1X (ToF) and the BMP280. Change ONLY this number:
+//   0 = Wire  (SCL 19, SDA 18)
+//   1 = Wire1 (SCL 16, SDA 17)   (this vehicle)
+//   2 = Wire2 (SCL 24, SDA 25)
+// The pins follow automatically. The CRSF receiver uses Serial5, RX21/TX20.
+constexpr uint8_t SENSOR_I2C_BUS = 1;
+constexpr uint8_t RANGE_SCL = SENSOR_I2C_BUS == 0 ? 19 : (SENSOR_I2C_BUS == 2 ? 24 : 16);
+constexpr uint8_t RANGE_SDA = SENSOR_I2C_BUS == 0 ? 18 : (SENSOR_I2C_BUS == 2 ? 25 : 17);
+static_assert(SENSOR_I2C_BUS <= 2, "SENSOR_I2C_BUS must be 0, 1 or 2.");
 constexpr uint32_t RANGE_I2C_HZ = 400000;
 constexpr uint32_t USB_BAUD = 500000;
 constexpr uint32_t MAV_BAUD = 115200;
@@ -86,11 +92,17 @@ constexpr uint8_t RC_THROTTLE = 2;
 constexpr uint8_t RC_YAW = 3;
 constexpr uint8_t RC_ARM = 4;
 constexpr uint8_t RC_AUX = 5;
-constexpr int SERVO_POSITION_1_DEG = 0;
-constexpr int SERVO_POSITION_2_DEG = 160;
-static_assert(SERVO_POSITION_1_DEG >= 0 && SERVO_POSITION_1_DEG <= 180 &&
-              SERVO_POSITION_2_DEG >= 0 && SERVO_POSITION_2_DEG <= 180,
+constexpr int SERVO1_POSITION_1_DEG = 10;
+constexpr int SERVO1_POSITION_2_DEG = 170;
+constexpr int SERVO2_POSITION_1_DEG = 10;
+constexpr int SERVO2_POSITION_2_DEG = 170;
+
+static_assert(SERVO1_POSITION_1_DEG >= 0 && SERVO1_POSITION_1_DEG <= 180 &&
+              SERVO1_POSITION_2_DEG >= 0 && SERVO1_POSITION_2_DEG <= 180 &&
+              SERVO2_POSITION_1_DEG >= 0 && SERVO2_POSITION_1_DEG <= 180 &&
+              SERVO2_POSITION_2_DEG >= 0 && SERVO2_POSITION_2_DEG <= 180,
               "Servo positions must be between 0 and 180 degrees.");
+
 
 // Radio values are converted into a familiar 1000..2000 convention.
 constexpr uint16_t ARM_HIGH_US = 1650;
@@ -151,14 +163,15 @@ constexpr float YAW_KD = 0.00015f;
 constexpr float BENCH_MAX_COMMAND = 1.0f;
 constexpr uint16_t MOTOR_IDLE_COMMAND = 100;
 // Flight allocation: enter measured values before using the physical mixer.
-constexpr double MASS_KG = 2.2;
 
 // removed hulls
-// constexpr double MASS_KG = 1.2;
+// constexpr double MASS_KG = 1.4;
 // constexpr double IXX_KG_M2 = 0.006409;
 // constexpr double IYY_KG_M2 = 0.009084;
 // constexpr double IZZ_KG_M2 = 0.01438;
 
+// with hulls
+constexpr double MASS_KG = 2.2;
 constexpr double IXX_KG_M2 = 0.0537;  // Roll
 constexpr double IYY_KG_M2 = 0.0243;  // Pitch
 constexpr double IZZ_KG_M2 = 0.0701;  // Yaw
@@ -167,23 +180,24 @@ constexpr double HEIGHT_ADRC_WC = 3.0;
 constexpr double HEIGHT_ADRC_KESO = 2.0;
 constexpr double HEIGHT_ADRC_B0 = 1.0;
 
-constexpr double TILT_ADRC_WC = 7.0;
+constexpr double TILT_ADRC_WC = 8.5;
 constexpr double TILT_ADRC_KESO = 3;
 
 constexpr double YAW_ADRC_WC = 1.0;
 constexpr double YAW_ADRC_KESO = 4;
 
-constexpr double YAW_ADRC_RATE_WC = 2.0;
-constexpr double YAW_ADRC_RATE_KESO = 3;
-
+constexpr double YAW_ADRC_RATE_WC = 5.0;
+constexpr double YAW_ADRC_RATE_KESO = 2.5;
 
 constexpr double HEIGHT_TD_R0 = 0.5;
 constexpr double HEIGHT_TD_H0_S = RANGE_PERIOD_MS * 0.001;
-// constexpr double ANGLE_TD_R0 = 1000.0;
-// constexpr double ANGLE_TD_H0_S = 10.0 * CONTROL_PERIOD_US * 1e-6;
+constexpr bool USE_ANGLE_TD = true; // Roll and pitch only.
+constexpr double ANGLE_TD_DREF_WEIGHT = 0.5; // Roll/pitch rate feedforward: 0 disables it, 1 uses the full TD rate.
+constexpr double ANGLE_TD_R0 = 1000.0; // deg/s^2
+constexpr double ANGLE_TD_H0_S = 0.01; // seconds
 
 constexpr double MOTOR_X_M = 0.1175; // Centre of mass to shaft, fore-aft.
-constexpr double MOTOR_Y_M = 0.1125; // Centre of mass to shaft, lateral.
+constexpr double MOTOR_Y_M = 0.1175; // Centre of mass to shaft, lateral.
 
 constexpr double YAW_TORQUE_PER_THRUST_M = 2.3077e-8 / 1.5715e-6;
 constexpr double THRUST_N_PER_RAW_DSHOT_SQ = 3.678e-6; // Assumes T = a * rawCommand^2.
@@ -200,6 +214,7 @@ constexpr int ESC_CURRENT_PIN = 24; // Disabled placeholder.
 constexpr float ESC_CURRENT_MV_PER_AMP = 40.0f; // Betaflight scale 400.
 constexpr float ESC_CURRENT_ZERO_MV = 0.0f;
 constexpr float ESC_CURRENT_DIVIDER_RATIO = 1.0f; // CURR voltage / ADC pin voltage.
+
 constexpr uint8_t MOTOR_POLE_PAIRS = 7; // Shaft RPM = electrical RPM / pole pairs.
 
 constexpr double WEIGHT_N = MASS_KG * 9.81;
@@ -240,6 +255,48 @@ constexpr float HEIGHT_LANDING_MARGIN_M = 0.03f;
 constexpr float HEIGHT_LANDING_SPEED_MPS = 0.08f;
 constexpr float HEIGHT_ZERO_REQUEST_M = 0.01f;
 constexpr uint32_t HEIGHT_SETTLE_US = 500000; // Remain near resting height for 0.5 s before stop.
+
+constexpr uint8_t BARO_I2C_ADDRESS = 0x76;    
+constexpr uint32_t BARO_POLL_US = 40000;       // Read every 40 ms 
+constexpr float BARO_SEA_LEVEL_HPA = 1013.25f; // sealevel pressure for the altitude formula.
+
+constexpr bool ALT_FUSION_ENABLED = false;
+
+// Single-outlier filter (stage 1). Fast real motion is NOT limited any more:
+// the complementary filter (stage 2) checks it against the IMU.
+// A reading more than ALT_JUMP_M away from the previous accepted reading is
+// held back once. If the NEXT reading confirms it (within ALT_CONFIRM_TOL_M),
+// it is a new surface/level and is accepted; otherwise it was a single wrong echo.
+constexpr float ALT_JUMP_M = 0.25f;
+constexpr float ALT_CONFIRM_TOL_M = 0.10f;
+
+// "Steady": spread of the last 25 accepted readings (1 s) at most 5 cm.
+// Only then is the barometer offset tracked.
+constexpr unsigned ALT_STABLE_SAMPLES = 25;
+constexpr float ALT_STABLE_RANGE_M = 0.05f;
+
+// Range weight q: 1 while the range sensor delivers, 0 after a dropout.
+// q changes at most from 0 to 1 within ALT_Q_RAMP_S (smooth hand-over to the barometer).
+constexpr float ALT_Q_RAMP_S = 0.5f;
+
+// The range sensor counts as active this long after its last accepted reading.
+     // 25 readings/s (max in Long mode)
+constexpr uint32_t RANGE_BUDGET_US = 33000;   // must be >= 4 ms shorter than the period
+   
+constexpr uint32_t ALT_RANGE_HOLD_US = 200000;
+
+// Barometer low-pass and offset tracking.
+constexpr float ALT_BARO_TAU_S = 0.5f;
+constexpr float ALT_OFFSET_TAU_S = 3.0f;
+constexpr float ALT_OFFSET_TRACK_MAX_M = 1.8f;
+
+// Sigmoid hand-over by height: 50/50 at 2.4 m (VL53L1X Long mode is clean up to
+// at least 2.1 m indoors, see log CF0001). Above it the barometer takes over.
+constexpr float ALT_H0_M = 2.4f;
+constexpr float ALT_K_PER_M = 8.0f;
+
+// Maximum time the barometer may bridge a range dropout on its own.
+constexpr uint32_t ALT_BRIDGE_MAX_US = 2000000;
 
 // A mistake here should fail compilation rather than start motors during calibration.
 static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,

@@ -7,8 +7,16 @@
 #include <ICM_20948.h>
 #include "Types.h"
 #include "Config.h"
+#include <Adafruit_BMP280.h>
+#include <Adafruit_Sensor.h>
 
 namespace itc {
+
+// The I2C bus selected by config::SENSOR_I2C_BUS (ToF and barometer share it).
+inline TwoWire& sensorBus() {
+  return config::SENSOR_I2C_BUS == 0 ? Wire
+       : (config::SENSOR_I2C_BUS == 2 ? Wire2 : Wire1);
+}
 
 // Offsets measured while the IMU is stationary and level. Array order is X/Y/Z.
 struct ImuCalibration {
@@ -62,7 +70,7 @@ class Imu {
 class RangeSensor {
  public:
   bool begin(float maxHeightM = config::MAX_HEIGHT_M,
-             uint32_t timingBudgetUs = config::RANGE_PERIOD_MS * 1000);
+             uint32_t timingBudgetUs = config::RANGE_BUDGET_US);
   // Cached optical rates from the most recent range result (no extra I2C reads).
   float peakSignalMCPS() const { return device_.ranging_data.peak_signal_count_rate_MCPS; }
   float ambientMCPS() const { return device_.ranging_data.ambient_count_rate_MCPS; }
@@ -80,6 +88,21 @@ class RangeSensor {
   bool accepted_ = false;
   uint32_t previousPollTimeUs_ = 0;
   uint32_t previousFilterTimeUs_ = 0;
+};
+// Reads air pressure and temperature from the BMP280 on sensorBus().
+class Barometer {
+ public:
+  bool begin();
+  const BarometerState& update(uint32_t currentTimeUs);
+
+  const BarometerState& state() const {
+    return state_;
+  }
+
+ private:
+  Adafruit_BMP280 device_{&sensorBus()};
+  BarometerState state_;
+  uint32_t previousPollTimeUs_ = 0;
 };
 
 } // namespace itc
