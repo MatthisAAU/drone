@@ -292,4 +292,4 @@ static_assert(config::ALT_JUMP_M > config::ALT_CONFIRM_TOL_M,
 static_assert(config::ALT_Q_RAMP_S > 0 && config::ALT_BARO_TAU_S > 0
               && config::ALT_OFFSET_TAU_S > 0, "Time constants must be positive.");
 
-} // namespace itc
+} // namespace itc

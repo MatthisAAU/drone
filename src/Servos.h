@@ -11,6 +11,7 @@ class FeedbackServo {
   void begin(int initialDegrees = 0);
   void calibrate();
   void seek(int degrees);
+  float degreesFromAdc(float adc) const;
   bool readPosition(int& degrees) const;
 
  private:

@@ -53,11 +53,11 @@ constexpr uint8_t IMU_SCK = 27;
 constexpr uint32_t IMU_SPI_HZ = 1000000; // Main application's SPI bit clock, not sample rate.
 
 // I2C bus of the VL53L1X (ToF) and the BMP280. Change ONLY this number:
-//   0 = Wire  (SCL 19, SDA 18)   <- current wiring
-//   1 = Wire1 (SCL 16, SDA 17)   (old wiring)
+//   0 = Wire  (SCL 19, SDA 18)
+//   1 = Wire1 (SCL 16, SDA 17)   (this vehicle)
 //   2 = Wire2 (SCL 24, SDA 25)
 // The pins follow automatically. The CRSF receiver uses Serial5, RX21/TX20.
-constexpr uint8_t SENSOR_I2C_BUS = 0;
+constexpr uint8_t SENSOR_I2C_BUS = 1;
 constexpr uint8_t RANGE_SCL = SENSOR_I2C_BUS == 0 ? 19 : (SENSOR_I2C_BUS == 2 ? 24 : 16);
 constexpr uint8_t RANGE_SDA = SENSOR_I2C_BUS == 0 ? 18 : (SENSOR_I2C_BUS == 2 ? 25 : 17);
 static_assert(SENSOR_I2C_BUS <= 2, "SENSOR_I2C_BUS must be 0, 1 or 2.");
@@ -93,11 +93,17 @@ constexpr uint8_t RC_THROTTLE = 2;
 constexpr uint8_t RC_YAW = 3;
 constexpr uint8_t RC_ARM = 4;
 constexpr uint8_t RC_AUX = 5;
-constexpr int SERVO_POSITION_1_DEG = 0;
-constexpr int SERVO_POSITION_2_DEG = 160;
-static_assert(SERVO_POSITION_1_DEG >= 0 && SERVO_POSITION_1_DEG <= 180 &&
-              SERVO_POSITION_2_DEG >= 0 && SERVO_POSITION_2_DEG <= 180,
+constexpr int SERVO1_POSITION_1_DEG = 10;
+constexpr int SERVO1_POSITION_2_DEG = 170;
+constexpr int SERVO2_POSITION_1_DEG = 10;
+constexpr int SERVO2_POSITION_2_DEG = 170;
+
+static_assert(SERVO1_POSITION_1_DEG >= 0 && SERVO1_POSITION_1_DEG <= 180 &&
+              SERVO1_POSITION_2_DEG >= 0 && SERVO1_POSITION_2_DEG <= 180 &&
+              SERVO2_POSITION_1_DEG >= 0 && SERVO2_POSITION_1_DEG <= 180 &&
+              SERVO2_POSITION_2_DEG >= 0 && SERVO2_POSITION_2_DEG <= 180,
               "Servo positions must be between 0 and 180 degrees.");
+
 
 // Radio values are converted into a familiar 1000..2000 convention.
 constexpr uint16_t ARM_HIGH_US = 1650;
@@ -174,14 +180,15 @@ constexpr float YAW_KD = 0.00015f;
 constexpr float BENCH_MAX_COMMAND = 1.0f;
 constexpr uint16_t MOTOR_IDLE_COMMAND = 100;
 // Flight allocation: enter measured values before using the physical mixer.
-constexpr double MASS_KG = 2.2;
 
 // removed hulls
-// constexpr double MASS_KG = 1.2;
+// constexpr double MASS_KG = 1.4;
 // constexpr double IXX_KG_M2 = 0.006409;
 // constexpr double IYY_KG_M2 = 0.009084;
 // constexpr double IZZ_KG_M2 = 0.01438;
 
+// with hulls
+constexpr double MASS_KG = 2.2;
 constexpr double IXX_KG_M2 = 0.0537;  // Roll
 constexpr double IYY_KG_M2 = 0.0243;  // Pitch
 constexpr double IZZ_KG_M2 = 0.0701;  // Yaw
@@ -190,23 +197,24 @@ constexpr double HEIGHT_ADRC_WC = 3.0;
 constexpr double HEIGHT_ADRC_KESO = 2.0;
 constexpr double HEIGHT_ADRC_B0 = 1.0;
 
-constexpr double TILT_ADRC_WC = 7.0;
+constexpr double TILT_ADRC_WC = 8.5;
 constexpr double TILT_ADRC_KESO = 3;
 
 constexpr double YAW_ADRC_WC = 1.0;
 constexpr double YAW_ADRC_KESO = 4;
 
-constexpr double YAW_ADRC_RATE_WC = 2.0;
-constexpr double YAW_ADRC_RATE_KESO = 3;
-
+constexpr double YAW_ADRC_RATE_WC = 5.0;
+constexpr double YAW_ADRC_RATE_KESO = 2.5;
 
 constexpr double HEIGHT_TD_R0 = 0.5;
 constexpr double HEIGHT_TD_H0_S = RANGE_PERIOD_MS * 0.001;
-// constexpr double ANGLE_TD_R0 = 1000.0;
-// constexpr double ANGLE_TD_H0_S = 10.0 * CONTROL_PERIOD_US * 1e-6;
+constexpr bool USE_ANGLE_TD = true; // Roll and pitch only.
+constexpr double ANGLE_TD_DREF_WEIGHT = 0.5; // Roll/pitch rate feedforward: 0 disables it, 1 uses the full TD rate.
+constexpr double ANGLE_TD_R0 = 1000.0; // deg/s^2
+constexpr double ANGLE_TD_H0_S = 0.01; // seconds
 
 constexpr double MOTOR_X_M = 0.1175; // Centre of mass to shaft, fore-aft.
-constexpr double MOTOR_Y_M = 0.1125; // Centre of mass to shaft, lateral.
+constexpr double MOTOR_Y_M = 0.1175; // Centre of mass to shaft, lateral.
 
 constexpr double YAW_TORQUE_PER_THRUST_M = 2.3077e-8 / 1.5715e-6;
 constexpr double THRUST_N_PER_RAW_DSHOT_SQ = 3.678e-6; // Assumes T = a * rawCommand^2.
@@ -223,6 +231,7 @@ constexpr int ESC_CURRENT_PIN = 24; // Disabled placeholder.
 constexpr float ESC_CURRENT_MV_PER_AMP = 40.0f; // Betaflight scale 400.
 constexpr float ESC_CURRENT_ZERO_MV = 0.0f;
 constexpr float ESC_CURRENT_DIVIDER_RATIO = 1.0f; // CURR voltage / ADC pin voltage.
+
 constexpr uint8_t MOTOR_POLE_PAIRS = 7; // Shaft RPM = electrical RPM / pole pairs.
 
 constexpr double WEIGHT_N = MASS_KG * 9.81;
@@ -362,4 +371,4 @@ static_assert(!CALIBRATE_IMU_ON_BOOT || ITC_OUTPUT_MODE == 0,
 
 
 } // namespace config
-} // namespace itc
+} // namespace itc

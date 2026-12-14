@@ -14,7 +14,7 @@
 #include <Servos.h>
 itc::FeedbackServo servo1(36, A14);
 itc::FeedbackServo servo2(37, A15);
-int lastServoDegrees = itc::config::SERVO_POSITION_1_DEG;
+int lastServoDegrees = itc::config::SERVO1_POSITION_1_DEG;
 #endif
 #include <SdFat.h>
 
@@ -447,7 +447,7 @@ void loop() {
   const MotorStatus status = motors.status();
 #if defined(ITC_DISARMED_AUX_SERVOS) && ITC_DISARMED_AUX_SERVOS
   if (rc.valid && !status.armed && rc.armUs <= cfg::ARM_LOW_US) {
-    const int target = rc.auxUs >= 1500 ? cfg::SERVO_POSITION_2_DEG : cfg::SERVO_POSITION_1_DEG;
+    const int target = rc.auxUs >= 1500 ? cfg::SERVO1_POSITION_2_DEG : cfg::SERVO1_POSITION_1_DEG;
     if (target != lastServoDegrees) {
       servo1.seek(target);
       servo2.seek(target);
@@ -611,4 +611,4 @@ void loop() {
     tickUs = micros();
     Serial.println(ITC_BENCH_SD_LOGGING ? "Log saved. Ready: arm again at low throttle." : "SD logging off. Ready: arm again at low throttle.");
   }
-}
+}

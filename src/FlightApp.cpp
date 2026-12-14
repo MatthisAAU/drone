@@ -43,7 +43,7 @@ void FlightApp::begin() {
   // The barometer is optional: without it the fusion uses the range sensor alone.
   const bool barometerStarted = barometer_.begin();
   if (barometerStarted) {
-    Serial.println("BMP280 ready on Wire1");
+    Serial.println("BMP280 ready on sensor bus");
   } else {
     Serial.println("Barometer unavailable: no dropout bridging");
   }
