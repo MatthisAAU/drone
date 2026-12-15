@@ -1,6 +1,10 @@
 // Teensy 4.1. Catamaran (water) mode: the two rear motors push, the front motors stay off.
 //   CH7 low  = manual: throttle = forward thrust, yaw stick = thrust difference
 //   CH7 high = auto:   throttle = speed target, yaw stick turns the heading target (as in Drone)
+//   CH8 on (auto only) = heading maneuver: psi0, -30, 0, +30, 0 deg relative to the start (steps)
+//   CH9 on (auto only) = open-loop yaw thrust for identification: RL/RR fixed (identThrust)
+//   A test starts when its switch is flipped on and stops at switch off, CH7 low or throttle
+//   zero. CH9 wins over CH8. A test start restarts the 30 s log, so the whole test is recorded.
 // Auto starts only after CH7 was low while armed. Settings: Config.h section 10.
 // Every run is saved as CSV after disarming with the arm switch OFF.
 #pragma once
@@ -36,6 +40,15 @@ uint32_t frontKickStartMs = 0;                       // arming time; keep-alive 
 constexpr double g = 9.81;
 constexpr double degToRad = 3.141592653589793 / 180.0;
 
+// CH8 / CH9 test sequences. Phase k (1..5) runs until ...EndS[k-1] seconds after the start.
+constexpr uint8_t TEST_NONE = 0, TEST_MANEUVER = 1, TEST_IDENT = 2;
+constexpr unsigned testPhases = 5;
+constexpr double maneuverEndS[testPhases] = {3, 9, 15, 21, 27};
+constexpr double maneuverOffsetDeg[testPhases] = {0, -30, 0, 30, 0}; // heading target - psi0
+constexpr double identEndS[testPhases] = {4, 8, 12, 16, 20};
+constexpr double identThrust[testPhases][2] = {                       // RL, RR [N]
+    {1.0, 1.0}, {1.5, 0.5}, {1.0, 1.0}, {0.5, 1.5}, {1.0, 1.0}};       // N = +-0.116 N m
+
 AdrcController headingAdrc, speedAdrc;
 Imu imu;
 AttitudeEstimator estimator;
@@ -57,8 +70,11 @@ struct Row {
   uint16_t armUs, throttleUs, yawUs, modeUs, currentAdc;
   bool autoMode, imuFresh, attitudeValid, rcValid, guardArmed, controlReady, rpmFeedbackUsed;
   bool magValid;
+  bool maneuverSwitch, identSwitch; // CH8 / CH9 on
+  uint8_t testKind, testPhase;      // 0 none, 1 maneuver, 2 ident / phase 1..5 (0 = no test)
   const char* event;
   float currentFilteredA;
+  float headingGyro;                // gyro-only heading, 0 at arming
 };
 constexpr unsigned capacity = 3000; // 30 seconds at 100 Hz.
 DMAMEM Row rows[capacity + 2];      // Reserve rows for the stop request and guard confirmation.
@@ -80,6 +96,13 @@ double speedTarget, speedHat, speedImu, speedModel;          // m/s
 double accelForward, accelBias, pitch0, stoppedTime;
 double surgeRequest, yawRequest, thrustRL, thrustRR;         // controller output
 double appliedSurge, appliedYaw;                             // what reached the water
+double headingGyroRun = 0;                                   // gyro-only heading since arming (log)
+uint8_t testKind = TEST_NONE, testPhase = 0;                 // running CH8 / CH9 test
+uint32_t testStartMs = 0;
+double testPsi0 = 0;                                         // heading target when the maneuver started
+bool maneuverSwitch = false, identSwitch = false;            // CH8 / CH9 on
+bool maneuverSwitchPrev = false, identSwitchPrev = false;    // for the switch-on edge
+const char* testEvent = nullptr;                             // replaces the next logged event
 bool configured, active, finished, haveSample, guardStopLogged;
 bool autoMode, sawManual, biasSet, rpmFeedbackUsed;
 ImuSample sample;
@@ -210,6 +233,20 @@ double measuredSpeed() {
   return speedFromImuOnly ? speedImu : speedHat;
 }
 
+// Ends a running CH8 / CH9 test. After the open-loop yaw thrust both controllers restart at
+// the present state (no jump); after the maneuver the present heading target is kept.
+bool endTest(const char* event) {
+  bool ok = true;
+  if (testKind == TEST_IDENT) {
+    headingTarget = heading;
+    ok = headingAdrc.reset(heading, appliedYaw) && speedAdrc.reset(measuredSpeed(), appliedSurge);
+  }
+  if (testKind != TEST_NONE) testEvent = event;
+  testKind = TEST_NONE;
+  testPhase = 0;
+  return ok;
+}
+
 
 // SD log
 
@@ -228,7 +265,8 @@ bool openLog() {
                     "arm_us,throttle_us,yaw_us,mode_us,auto_mode,imu_fresh,attitude_valid,rc_valid,"
                     "guard_armed,control_ready,erpm_feedback_used,esc_current_adc,esc_current_A,esc_current_filt_A,event,"
                     "heading_wc,heading_keso,heading_b0,speed_wc,speed_keso,speed_b0,speed_control,speed_imu_only,thrust_max_N,"
-                    "mag_heading_used,mag_tau_s");
+                    "mag_heading_used,mag_tau_s,"
+                    "heading_gyro_deg,maneuver_switch,ident_switch,test_kind,test_phase");
     return !logFile.getWriteError() && logFile.sync();
   }
   return false;
@@ -266,11 +304,13 @@ bool saveLog() {
                      (sensorMv - cfg::ESC_CURRENT_ZERO_MV) / cfg::ESC_CURRENT_MV_PER_AMP,
                      r.currentFilteredA);
     }
-    logFile.printf(",%s,%.3f,%.3f,%.4f,%.3f,%.3f,%.4f,%u,%u,%.3f,%u,%.2f\n", r.event,
+    logFile.printf(",%s,%.3f,%.3f,%.4f,%.3f,%.3f,%.4f,%u,%u,%.3f,%u,%.2f", r.event,
                    cfg::CAT_HEADING_WC, cfg::CAT_HEADING_KESO, cfg::CAT_HEADING_B0,
                    cfg::CAT_SPEED_WC, cfg::CAT_SPEED_KESO, cfg::CAT_SPEED_B0,
                    unsigned(enableSpeedControl), unsigned(speedFromImuOnly), cfg::CAT_THRUST_MAX_N,
                    unsigned(useMagnetometerHeading), cfg::CAT_MAG_TAU_S);
+    logFile.printf(",%.4f,%u,%u,%u,%u\n", r.headingGyro, unsigned(r.maneuverSwitch),
+                   unsigned(r.identSwitch), unsigned(r.testKind), unsigned(r.testPhase));
   }
   const bool ok = !logFile.getWriteError() && logFile.sync();
   const bool closed = logFile.close();
@@ -323,6 +363,11 @@ void captureRow(bool imuFresh, const RcState& rc, const MotorStatus& guard,
   r.controlReady = frame.ready;
   r.rpmFeedbackUsed = rpmFeedbackUsed;
   r.event = event;
+  r.headingGyro = float(headingGyroRun);
+  r.maneuverSwitch = maneuverSwitch;
+  r.identSwitch = identSwitch;
+  r.testKind = testKind;
+  r.testPhase = testPhase;
 }
 
 // One status line on the USB serial monitor, 10 times per second.
@@ -341,9 +386,10 @@ void printStatus(const RcState& rc, bool armed) {
   const double diff = magHeadingOk ? remainder(gyroHeading - magHeading, 360.0) : NAN;
   char line[160];
   const int n = snprintf(line, sizeof(line),
-      "%-8s compass=%7.1f gyro=%7.1f diff=%7.1f | rate=%6.1f | heading=%7.1f target=%7.1f\n",
+      "%-8s compass=%7.1f gyro=%7.1f diff=%7.1f | rate=%6.1f | heading=%7.1f target=%7.1f test=%u/%u\n",
       mode, magHeadingOk ? magHeading : NAN, gyro, diff,
-      attitude.filtered.gyroDps[2], heading, headingTarget);
+      attitude.filtered.gyroDps[2], heading, headingTarget,
+      unsigned(testKind), unsigned(testPhase));
   if (Serial && n > 0 && n < int(sizeof(line)) && Serial.availableForWrite() >= n) {
     Serial.write(line, n);
   }
@@ -478,13 +524,19 @@ void loop() {
       heading = headingTarget = (useMagnetometerHeading && magHeadingOk) ? magHeading : 0;
       thrustRL = thrustRR = surgeRequest = yawRequest = speedTarget = 0;
       autoMode = sawManual = false;
+      headingGyroRun = 0;
+      testKind = TEST_NONE;
+      testPhase = 0;
+      testEvent = nullptr;
       adrcTick = 0;
       uint32_t discardedErpm[MOTOR_COUNT];
       motors.readErpm(discardedErpm); // Start the telemetry window at arming.
       frontKickStartMs = millis();
       active = true;
     }
-    heading += cfg::CAT_HEADING_SIGN * remainder(attitude.yawDeg - previousYaw, 360.0);
+    const double yawStep = cfg::CAT_HEADING_SIGN * remainder(attitude.yawDeg - previousYaw, 360.0);
+    heading += yawStep;
+    headingGyroRun += yawStep;   // never corrected by the compass
     previousYaw = attitude.yawDeg;
     // Pull the gyro heading slowly towards the compass (removes gyro drift).
     // Unwrapped: heading may go beyond 360 deg, only the difference is wrapped.
@@ -497,6 +549,8 @@ void loop() {
     const float throttle = clampValue(float(rc.throttleUs - cfg::THROTTLE_LOW_US)
         / (throttleHighUs - cfg::THROTTLE_LOW_US), 0.0f, 1.0f);
     const float yawStick = clampValue((float(rc.yawUs) - 1500) / 500, -1.0f, 1.0f);
+    maneuverSwitch = rc.maneuverUs >= cfg::TEST_SWITCH_ON_US;
+    identSwitch = rc.identUs >= cfg::TEST_SWITCH_ON_US;
 
     // Heading and speed controllers run every adrcDivider-th loop (100 Hz).
     const bool adrcStep = adrcTick++ % adrcDivider == 0;
@@ -509,21 +563,67 @@ void loop() {
               && speedAdrc.reset(measuredSpeed(), appliedSurge);
           autoMode = true;
         }
-        if (fabsf(yawStick) > 0.05f) headingTarget += yawStick * cfg::CAT_YAW_RATE_DPS * Ts;
+        // CH8 / CH9 tests: abort, start on the switch-on edge, then step through the phases.
+        const bool throttleOn = throttle >= cfg::CAT_AUTO_MIN_THROTTLE;
+        const uint32_t ms = millis();
+        if (testKind != TEST_NONE
+            && (!throttleOn || !(testKind == TEST_IDENT ? identSwitch : maneuverSwitch))) {
+          frame.ready = endTest("test_abort") && frame.ready;
+        }
+        const bool identEdge = identSwitch && !identSwitchPrev;
+        const bool maneuverEdge = maneuverSwitch && !maneuverSwitchPrev;
+        if (throttleOn && (identEdge || (maneuverEdge && testKind != TEST_IDENT))) {
+          frame.ready = endTest("test_abort") && frame.ready;  // a running maneuver is replaced
+          testKind = identEdge ? TEST_IDENT : TEST_MANEUVER;
+          testPhase = 1;
+          testStartMs = ms;
+          testPsi0 = headingTarget;
+          testEvent = identEdge ? "ident_start" : "maneuver_start";
+          count = 0;                  // restart the log: the whole test fits into the 30 s
+          regularLogFull = false;
+        }
+        maneuverSwitchPrev = maneuverSwitch;
+        identSwitchPrev = identSwitch;
+        if (testKind != TEST_NONE) {
+          const double t = (ms - testStartMs) * 1e-3;
+          const double* phaseEnd = testKind == TEST_IDENT ? identEndS : maneuverEndS;
+          unsigned phase = 1;
+          while (phase <= testPhases && t >= phaseEnd[phase - 1]) ++phase;
+          if (phase > testPhases) frame.ready = endTest("test_done") && frame.ready;
+          else testPhase = uint8_t(phase);
+        }
+
+        if (testKind == TEST_MANEUVER) {
+          headingTarget = testPsi0 + maneuverOffsetDeg[testPhase - 1];  // yaw stick ignored
+        } else if (testKind == TEST_NONE && fabsf(yawStick) > 0.05f) {
+          headingTarget += yawStick * cfg::CAT_YAW_RATE_DPS * Ts;
+        }
         speedTarget = throttle * cfg::CAT_SPEED_MAX_MPS;
-        surgeRequest = throttle * 2 * cfg::CAT_THRUST_MAX_N;  // used if speed control is off
-        frame.ready = frame.ready
-            && headingAdrc.calculate(headingTarget, heading, yawRequest)
-            && (!enableSpeedControl || speedAdrc.calculate(speedTarget, measuredSpeed(), surgeRequest));
-        if (!frame.ready) stopReason = "controller_calculate";
-        if (throttle < cfg::CAT_AUTO_MIN_THROTTLE) {
-          // Throttle at zero = stop, also in auto: with heading priority the boat would
-          // otherwise keep pushing forward to correct the heading.
-          thrustRL = thrustRR = 0;
+        if (testKind == TEST_IDENT) {
+          // Open loop: fixed rear thrusts; both controllers and the throttle are bypassed.
+          thrustRL = identThrust[testPhase - 1][0];
+          thrustRR = identThrust[testPhase - 1][1];
+          surgeRequest = thrustRL + thrustRR;
+          yawRequest = cfg::CAT_LEVER_ARM_M * (thrustRL - thrustRR);
+          headingTarget = heading;
         } else {
-          allocateRear(surgeRequest, yawRequest, thrustRL, thrustRR);
+          surgeRequest = throttle * 2 * cfg::CAT_THRUST_MAX_N;  // used if speed control is off
+          frame.ready = frame.ready
+              && headingAdrc.calculate(headingTarget, heading, yawRequest)
+              && (!enableSpeedControl || speedAdrc.calculate(speedTarget, measuredSpeed(), surgeRequest));
+          if (!frame.ready) stopReason = "controller_calculate";
+          if (!throttleOn) {
+            // Throttle at zero = stop, also in auto: with heading priority the boat would
+            // otherwise keep pushing forward to correct the heading.
+            thrustRL = thrustRR = 0;
+          } else {
+            allocateRear(surgeRequest, yawRequest, thrustRL, thrustRR);
+          }
         }
       } else {
+        if (testKind != TEST_NONE) endTest("test_abort");  // CH7 low (or auto not allowed yet)
+        maneuverSwitchPrev = maneuverSwitch;
+        identSwitchPrev = identSwitch;
         // Manual: throttle pushes both, yaw stick right = more thrust on RL = turn right.
         autoMode = false;
         const double k = cfg::CAT_MANUAL_YAW_MIX * yawStick;
@@ -555,7 +655,7 @@ void loop() {
     }
     appliedSurge = rl + rr;
     appliedYaw = cfg::CAT_LEVER_ARM_M * (rl - rr);
-    if (adrcStep && autoMode && frame.ready) {
+    if (adrcStep && autoMode && frame.ready && testKind != TEST_IDENT) {  // open loop: nothing to commit
       frame.ready = headingAdrc.commit(appliedYaw)
           && (!enableSpeedControl || speedAdrc.commit(appliedSurge));
       if (!frame.ready) stopReason = "controller_commit";
@@ -576,6 +676,8 @@ void loop() {
     finished = true;
     active = false;
     autoMode = false;
+    testKind = TEST_NONE;
+    testPhase = 0;
     frame.ready = false;
     frame.commands = MotorCommands{};
   }
@@ -588,7 +690,8 @@ void loop() {
   printStatus(rc, status.armed);
   if (recordSample) {
     lastLogUs = now;
-    captureRow(imuFresh, rc, status, frame, autoMode ? "auto" : "manual");
+    captureRow(imuFresh, rc, status, frame, testEvent ? testEvent : (autoMode ? "auto" : "manual"));
+    testEvent = nullptr;
     regularLogFull = count == capacity;
   } else if (stopReason) {
     captureRow(imuFresh, rc, status, frame, stopReason);

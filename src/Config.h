@@ -93,6 +93,7 @@ constexpr uint8_t RC_THROTTLE = 2;
 constexpr uint8_t RC_YAW = 3;
 constexpr uint8_t RC_ARM = 4;
 constexpr uint8_t RC_AUX = 5;
+
 constexpr int SERVO1_POSITION_1_DEG = 10;
 constexpr int SERVO1_POSITION_2_DEG = 170;
 constexpr int SERVO2_POSITION_1_DEG = 10;
@@ -341,8 +342,12 @@ constexpr uint32_t ALT_DEGRADED_AFTER_US = 500000;
 
 // Convention as in the simulation (FRD): heading and yaw moment positive = turn RIGHT.
 // Only the rear motors push: X = T_RL + T_RR, N = b*(T_RL - T_RR).
-constexpr uint8_t RC_MODE = 6;              // CH7: low = manual, high = auto
+constexpr uint8_t RC_MODE = 6;               // CH7: low = manual, high = auto
+constexpr uint8_t RC_MANEUVER = 7;           // CH8: heading maneuver test (auto only)
+constexpr uint8_t RC_IDENT = 8;              // CH9: open-loop yaw thrust test (auto only)
 constexpr uint16_t MODE_AUTO_US = 1650;
+constexpr uint16_t TEST_SWITCH_ON_US = 1650; // CH8 / CH9 count as "on" above this
+
 
 constexpr double CAT_M11_KG = 2.31;         // m - X_udot (m = 2.10 kg)
 constexpr double CAT_J_KG_M2 = 0.1463;      // I_z - N_rdot

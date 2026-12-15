@@ -61,7 +61,10 @@ struct RcState {
   uint16_t armUs = 1000;
   uint16_t auxUs = 2000;
   uint16_t modeUs = 1000;   // CH7: catamaran manual (low) / auto (high)
+  uint16_t maneuverUs = 1000;  // CH8: heading maneuver -30/0/+30 (auto only)
+  uint16_t identUs = 1000;     // CH9: fixed yaw thrust for identification (auto only)
   uint32_t receivedUs = 0;  // When the last accepted receiver frame arrived.
+  
   bool valid = false;
 };
 
