@@ -372,7 +372,7 @@ constexpr double CAT_SPEED_WC = 1.0;        // script 0.5 is too slow
 constexpr double CAT_SPEED_KESO = 6;
 constexpr double CAT_SPEED_B0 = 1.0 / CAT_M11_KG;
 
-constexpr double CAT_YAW_RATE_DPS = 20;     // full yaw stick turns the heading target this fast
+constexpr double CAT_YAW_RATE_DPS = 40;     // full yaw stick: heading target rate (heading mode) or target turn rate (rate mode) [deg/s]; 20 before 16 Dec
 // Heading ADRC: the target rate (from the yaw stick) is fed forward into the controller,
 // u = (k1*(r - z1) + k2*(w*r_dot - z2) - z3)/b0. Without it (w = 0) a ramp of the target
 // lags by 2/wc * r_dot (~27 deg at 20 deg/s, CAT059/060/062). 1 = full rate, 0 = off.
