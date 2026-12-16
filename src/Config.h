@@ -203,6 +203,13 @@ constexpr double IZZ_KG_M2 = 0.0701;  // Yaw
 constexpr double HEIGHT_ADRC_WC = 3.0;
 constexpr double HEIGHT_ADRC_KESO = 2.0;
 constexpr double HEIGHT_ADRC_B0 = 1.0;
+// Height ADRC take-off and gravity feedforward. On the ground the observer learns the
+// ground reaction and cancels any thrust increase, so the thrust only crept up
+// (NEW074/075: ~2.3 N/s, no take-off after 5 s). Now the collective is first raised open
+// loop (HEIGHT_THROTTLE_SLEW_PER_S) to this share of the weight, then the ADRC starts and
+// its output is added on top. Hover in NEW069 (manual, with hulls): 0.87-0.97, median 0.91.
+// Keep it below the hover value, so the drone does not jump at the end of the spool-up.
+constexpr double HEIGHT_HOVER_WEIGHT = 0.85;
 
 constexpr double TILT_ADRC_WC = 8.5;
 constexpr double TILT_ADRC_KESO = 3;
@@ -350,7 +357,7 @@ constexpr uint16_t TEST_SWITCH_ON_US = 1650; // CH8 / CH9 count as "on" above th
 
 
 constexpr double CAT_M11_KG = 2.31;         // m - X_udot (m = 2.10 kg)
-constexpr double CAT_J_KG_M2 = 0.1463;      // I_z - N_rdot
+constexpr double CAT_J_KG_M2 = 0.11;      // I_z - N_rdot  //before 15/12 = 0.1463
 constexpr double CAT_LEVER_ARM_M = 0.116;   // P.b, rear shaft to centre line
 constexpr double CAT_XU_N_PER_MPS = -6.31;  // P.Xu, surge damping (MEASURE)
 constexpr double CAT_THRUST_MAX_N = 4.0;    // per rear motor, about DShot 850; curve reaches 12 N
@@ -366,6 +373,16 @@ constexpr double CAT_SPEED_KESO = 6;
 constexpr double CAT_SPEED_B0 = 1.0 / CAT_M11_KG;
 
 constexpr double CAT_YAW_RATE_DPS = 20;     // full yaw stick turns the heading target this fast
+// Heading ADRC: the target rate (from the yaw stick) is fed forward into the controller,
+// u = (k1*(r - z1) + k2*(w*r_dot - z2) - z3)/b0. Without it (w = 0) a ramp of the target
+// lags by 2/wc * r_dot (~27 deg at 20 deg/s, CAT059/060/062). 1 = full rate, 0 = off.
+constexpr double CAT_HEADING_RATE_FF = 1.0;
+// Yaw-rate mode (examples/CatamaranRate, env catamaran_rate): a 1st-order ADRC controls only
+// the turn rate, there is no heading hold. Same b0 as the heading controller.
+// Simulation (J 0.08-0.15, delay up to 100 ms): wc 2.5 / kESO 3 settles in ~1.2 s without
+// overshoot; wc >= 4 oscillates at 100 ms delay.
+constexpr double CAT_YAW_RATE_WC = 2.5;
+constexpr double CAT_YAW_RATE_KESO = 3;
 constexpr double CAT_SPEED_MAX_MPS = 0.6;   // full throttle in auto
 constexpr double CAT_MANUAL_YAW_MIX = 0.5;  // manual: share of the stick used for steering
 

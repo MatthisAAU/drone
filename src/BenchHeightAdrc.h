@@ -16,12 +16,13 @@ class BenchHeightAdrc {
               bool armed, bool switchOff, double maxWeight) {
     if (switchOff) fault_ = false;
     if (!armed || switchOff) {
-      initialized_ = tracking_ = landed_ = settling_ = false;
+      initialized_ = tracking_ = landed_ = settling_ = spooling_ = false;
       collectiveWeight = targetM = 0;
       lastStep = StepLog{};
       return !fault_;
     }
     if (fault_ || !usable || !isfinite(measured) || !isfinite(request)) return fail();
+    maxWeight_ = maxWeight;
     if (!initialized_) {
       if (measured < config::MIN_SLANT_M || measured > config::HEIGHT_MAX_ARM_READING_M
           || !td_.reset(measured) || !controller_.reset(measured, 0)) return fail();
@@ -29,6 +30,14 @@ class BenchHeightAdrc {
       previousStamp_ = stamp;
       velocity_ = 0;
       initialized_ = true;
+      return true;
+    }
+    // After a landing, raising the stick above the take-off margin starts again.
+    if (landed_ && request > ground_ + config::HEIGHT_TAKEOFF_MARGIN_M) {
+      landed_ = false;
+      previousStamp_ = stamp;
+      previousHeight_ = measured;
+      velocity_ = 0;
       return true;
     }
     if (landed_ || stamp == previousStamp_) return true;
@@ -40,10 +49,29 @@ class BenchHeightAdrc {
     previousHeight_ = measured;
     previousStamp_ = stamp;
     if (!tracking_ && request <= ground_ + config::HEIGHT_TAKEOFF_MARGIN_M) return true;
-    tracking_ = true;
+    if (!tracking_) tracking_ = spooling_ = true;
+    const double hoverWeight = fmin(maxWeight, config::HEIGHT_HOVER_WEIGHT);
+    if (spooling_) {
+      // Take-off: raise the collective open loop to the hover feedforward first. The
+      // controller and the reference stay reset at the present height meanwhile.
+      if (request <= ground_ + config::HEIGHT_TAKEOFF_MARGIN_M) {   // stick back down: cancel
+        tracking_ = spooling_ = false;
+        collectiveWeight = 0;
+        return true;
+      }
+      if (!td_.reset(measured) || !controller_.reset(measured, 0)) return fail();
+      targetM = measured;
+      collectiveWeight = fmin(hoverWeight,
+          collectiveWeight + maxWeight * config::HEIGHT_THROTTLE_SLEW_PER_S * period);
+      lastStep = {stamp, float(request), 0.0f, float(collectiveWeight * config::WEIGHT_N), NAN};
+      if (collectiveWeight >= hoverWeight - 1e-6
+          || measured > ground_ + config::HEIGHT_TAKEOFF_MARGIN_M) spooling_ = false;
+      return true;
+    }
     const TDOutput ref = td_.update(fmax(request, ground_));
-    double requestedForceN;
-    if (!ref.valid || !controller_.calculate(ref.ref, ref.dref, measured, requestedForceN)) return fail();
+    double adrcForceN;  // correction on top of the hover feedforward
+    if (!ref.valid || !controller_.calculate(ref.ref, ref.dref, measured, adrcForceN)) return fail();
+    const double requestedForceN = hoverWeight * config::WEIGHT_N + adrcForceN;
     targetM = ref.ref;
     lastStep = {stamp, float(request), float(ref.dref), float(requestedForceN), NAN};
     const bool nearGround = request <= config::HEIGHT_ZERO_REQUEST_M
@@ -68,7 +96,9 @@ class BenchHeightAdrc {
   bool commit(double allocatedWeight) {
     if (!controller_.awaitingAppliedInput()) return true;
     const double feedbackN = allocatedWeight * config::WEIGHT_N;
-    if (!controller_.commit(feedbackN)) return fail();
+    // The observer gets only the part above the feedforward (what it asked for itself).
+    const double hoverN = fmin(maxWeight_, config::HEIGHT_HOVER_WEIGHT) * config::WEIGHT_N;
+    if (!controller_.commit(feedbackN - hoverN)) return fail();
     lastStep.feedbackN = feedbackN;
     return true;
   }
@@ -88,5 +118,7 @@ class BenchHeightAdrc {
   double ground_ = 0, previousHeight_ = 0, velocity_ = 0;
   uint32_t previousStamp_ = 0, settleStart_ = 0;
   bool initialized_ = false, tracking_ = false, landed_ = false, settling_ = false, fault_ = false;
+  bool spooling_ = false;     // take-off: collective rising open loop to the hover feedforward
+  double maxWeight_ = 1.0;    // last maxWeight passed to update() (for commit)
 };
 }

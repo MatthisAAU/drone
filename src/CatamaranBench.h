@@ -25,8 +25,14 @@ int lastServoDegrees = itc::config::SERVO1_POSITION_1_DEG;
 #ifndef ITC_BENCH_SD_LOGGING
 #define ITC_BENCH_SD_LOGGING 1
 #endif
+// 0 = auto controls the heading (yaw stick turns the target heading, heading hold).
+// 1 = auto controls only the yaw rate (yaw stick = target rate, no heading hold).
+#ifndef ITC_CAT_YAW_RATE_MODE
+#define ITC_CAT_YAW_RATE_MODE 0
+#endif
 using namespace itc;
 namespace cfg = itc::config;
+constexpr bool yawRateMode = ITC_CAT_YAW_RATE_MODE;
 
 static_assert(ITC_OUTPUT_MODE == 2, "Select output mode 2 for the catamaran test.");
 
@@ -45,11 +51,14 @@ constexpr uint8_t TEST_NONE = 0, TEST_MANEUVER = 1, TEST_IDENT = 2;
 constexpr unsigned testPhases = 5;
 constexpr double maneuverEndS[testPhases] = {3, 9, 15, 21, 27};
 constexpr double maneuverOffsetDeg[testPhases] = {0, -30, 0, 30, 0}; // heading target - psi0
+constexpr double maneuverRateDps[testPhases] = {0, -15, 0, 15, 0};   // yaw-rate mode: rate steps
 constexpr double identEndS[testPhases] = {4, 8, 12, 16, 20};
 constexpr double identThrust[testPhases][2] = {                       // RL, RR [N]
     {1.0, 1.0}, {1.5, 0.5}, {1.0, 1.0}, {0.5, 1.5}, {1.0, 1.0}};       // N = +-0.116 N m
 
-AdrcController headingAdrc, speedAdrc;
+AdrcController headingAdrc, speedAdrc, yawRateAdrc;
+double yawRateMeas = 0;      // turn rate, heading convention (right turn positive) [deg/s]
+double yawRateTarget = 0;    // yaw-rate mode: target turn rate [deg/s]
 Imu imu;
 AttitudeEstimator estimator;
 Receiver radio;
@@ -97,6 +106,7 @@ double accelForward, accelBias, pitch0, stoppedTime;
 double surgeRequest, yawRequest, thrustRL, thrustRR;         // controller output
 double appliedSurge, appliedYaw;                             // what reached the water
 double headingGyroRun = 0;                                   // gyro-only heading since arming (log)
+double headingTargetRate = 0;                                // deg/s, rate of the heading target
 uint8_t testKind = TEST_NONE, testPhase = 0;                 // running CH8 / CH9 test
 uint32_t testStartMs = 0;
 double testPsi0 = 0;                                         // heading target when the maneuver started
@@ -239,7 +249,8 @@ bool endTest(const char* event) {
   bool ok = true;
   if (testKind == TEST_IDENT) {
     headingTarget = heading;
-    ok = headingAdrc.reset(heading, appliedYaw) && speedAdrc.reset(measuredSpeed(), appliedSurge);
+    ok = headingAdrc.reset(heading, appliedYaw) && speedAdrc.reset(measuredSpeed(), appliedSurge)
+        && (!yawRateMode || yawRateAdrc.reset(yawRateMeas, appliedYaw));
   }
   if (testKind != TEST_NONE) testEvent = event;
   testKind = TEST_NONE;
@@ -256,7 +267,10 @@ bool openLog() {
     snprintf(name, sizeof(name), logNameFormat, i);
     if (card.exists(name)) continue;
     if (!logFile.open(name, O_CREAT | O_EXCL | O_WRITE)) return false;
-    logFile.println("us,roll_deg,pitch_deg,yaw_deg,heading_deg,heading_target_deg,yaw_rate_dps,"
+    // Yaw-rate mode: the target column holds the target turn rate instead of a heading.
+    logFile.print(yawRateMode ? "us,roll_deg,pitch_deg,yaw_deg,heading_deg,yaw_rate_target_dps,"
+                              : "us,roll_deg,pitch_deg,yaw_deg,heading_deg,heading_target_deg,");
+    logFile.println("yaw_rate_dps,"
                     "accel_x_g,accel_y_g,accel_z_g,gyro_x_dps,gyro_y_dps,gyro_z_dps,"
                     "mag_x_uT,mag_y_uT,mag_z_uT,mag_heading_deg,mag_norm_uT,mag_valid,"
                     "speed_target_mps,speed_hat_mps,speed_imu_mps,speed_model_mps,accel_forward_mps2,"
@@ -266,7 +280,8 @@ bool openLog() {
                     "guard_armed,control_ready,erpm_feedback_used,esc_current_adc,esc_current_A,esc_current_filt_A,event,"
                     "heading_wc,heading_keso,heading_b0,speed_wc,speed_keso,speed_b0,speed_control,speed_imu_only,thrust_max_N,"
                     "mag_heading_used,mag_tau_s,"
-                    "heading_gyro_deg,maneuver_switch,ident_switch,test_kind,test_phase");
+                    "heading_gyro_deg,maneuver_switch,ident_switch,test_kind,test_phase,"
+                    "heading_rate_ff,yaw_rate_max_dps,yaw_rate_mode,yaw_rate_wc,yaw_rate_keso");
     return !logFile.getWriteError() && logFile.sync();
   }
   return false;
@@ -309,8 +324,10 @@ bool saveLog() {
                    cfg::CAT_SPEED_WC, cfg::CAT_SPEED_KESO, cfg::CAT_SPEED_B0,
                    unsigned(enableSpeedControl), unsigned(speedFromImuOnly), cfg::CAT_THRUST_MAX_N,
                    unsigned(useMagnetometerHeading), cfg::CAT_MAG_TAU_S);
-    logFile.printf(",%.4f,%u,%u,%u,%u\n", r.headingGyro, unsigned(r.maneuverSwitch),
-                   unsigned(r.identSwitch), unsigned(r.testKind), unsigned(r.testPhase));
+    logFile.printf(",%.4f,%u,%u,%u,%u,%.2f,%.1f,%u,%.2f,%.2f\n", r.headingGyro,
+                   unsigned(r.maneuverSwitch), unsigned(r.identSwitch), unsigned(r.testKind),
+                   unsigned(r.testPhase), cfg::CAT_HEADING_RATE_FF, cfg::CAT_YAW_RATE_DPS,
+                   unsigned(yawRateMode), cfg::CAT_YAW_RATE_WC, cfg::CAT_YAW_RATE_KESO);
   }
   const bool ok = !logFile.getWriteError() && logFile.sync();
   const bool closed = logFile.close();
@@ -325,7 +342,7 @@ void captureRow(bool imuFresh, const RcState& rc, const MotorStatus& guard,
   r.angle[1] = attitude.pitchDeg;
   r.angle[2] = attitude.yawDeg;
   r.angle[3] = float(heading);
-  r.headingTarget = float(headingTarget);
+  r.headingTarget = float(yawRateMode ? yawRateTarget : headingTarget);
   r.yawRateDps = attitude.filtered.gyroDps[2];
   for (unsigned axis = 0; axis < 3; ++axis) {
     r.accelG[axis] = sample.accelG[axis];
@@ -377,7 +394,7 @@ void printStatus(const RcState& rc, bool armed) {
   lastPrintMs = millis();
   const char* mode = "DISARMED";
   if (finished) mode = "STOPPED (arm switch OFF saves log)";
-  else if (active && autoMode) mode = "AUTO";
+  else if (active && autoMode) mode = yawRateMode ? "AUTO-RATE" : "AUTO";
   else if (active && rc.modeUs >= cfg::MODE_AUTO_US && !sawManual) mode = "MANUAL (CH7 low first)";
   else if (active) mode = "MANUAL";
   (void)armed;
@@ -450,6 +467,8 @@ void setup() {
       && (!cfg::MAG_CALIBRATION_ENABLED || imu.setMagnetometerCalibration(magCal))
       && (!useMagnetometerHeading || cfg::MAG_CALIBRATION_ENABLED)
       && headingAdrc.configure(makeADRC_D(cfg::CAT_HEADING_WC, cfg::CAT_HEADING_KESO, cfg::CAT_HEADING_B0, Ts))
+      && (!yawRateMode || yawRateAdrc.configure(
+             makeBenchYawRateADRC(cfg::CAT_YAW_RATE_WC, cfg::CAT_YAW_RATE_KESO, cfg::CAT_HEADING_B0, Ts)))
       && speedAdrc.configure(makeBenchYawRateADRC(cfg::CAT_SPEED_WC, cfg::CAT_SPEED_KESO, cfg::CAT_SPEED_B0, Ts))
       && (!ITC_BENCH_SD_LOGGING || (card.begin(SdioConfig(FIFO_SDIO)) && openLog()));
   Serial.println(configured ? "Ready: arm at low throttle with CH7 low (manual)." : "Check configuration, IMU, magnetometer calibration, receiver and SD.");
@@ -538,6 +557,9 @@ void loop() {
     heading += yawStep;
     headingGyroRun += yawStep;   // never corrected by the compass
     previousYaw = attitude.yawDeg;
+    // Turn rate in the heading convention (same sign as the heading; CAT062: heading rising
+    // while the raw gyro z was negative).
+    yawRateMeas = cfg::CAT_HEADING_SIGN * attitude.filtered.gyroDps[2];
     // Pull the gyro heading slowly towards the compass (removes gyro drift).
     // Unwrapped: heading may go beyond 360 deg, only the difference is wrapped.
     if (useMagnetometerHeading && magHeadingOk && imuFresh) {
@@ -560,7 +582,8 @@ void loop() {
           // Switch moment: both controllers start at the present state (no jump).
           headingTarget = heading;
           frame.ready = headingAdrc.reset(heading, appliedYaw)
-              && speedAdrc.reset(measuredSpeed(), appliedSurge);
+              && speedAdrc.reset(measuredSpeed(), appliedSurge)
+              && (!yawRateMode || yawRateAdrc.reset(yawRateMeas, appliedYaw));
           autoMode = true;
         }
         // CH8 / CH9 tests: abort, start on the switch-on edge, then step through the phases.
@@ -593,10 +616,22 @@ void loop() {
           else testPhase = uint8_t(phase);
         }
 
-        if (testKind == TEST_MANEUVER) {
+        // Heading target and its rate. The yaw stick moves the target at a known rate; that
+        // rate goes to the controller as feedforward (CAT_HEADING_RATE_FF). The CH8 steps
+        // have no rate (a step has r_dot = 0 except at the jump itself).
+        headingTargetRate = 0;
+        yawRateTarget = 0;
+        if (yawRateMode) {
+          // Rate mode: the stick (or the CH8 rate steps) sets the turn rate directly.
+          if (testKind == TEST_MANEUVER) yawRateTarget = maneuverRateDps[testPhase - 1];
+          else if (testKind == TEST_NONE && fabsf(yawStick) > 0.05f)
+            yawRateTarget = yawStick * cfg::CAT_YAW_RATE_DPS;
+          headingTarget = heading;   // no heading hold; kept for the switch back to heading mode
+        } else if (testKind == TEST_MANEUVER) {
           headingTarget = testPsi0 + maneuverOffsetDeg[testPhase - 1];  // yaw stick ignored
         } else if (testKind == TEST_NONE && fabsf(yawStick) > 0.05f) {
-          headingTarget += yawStick * cfg::CAT_YAW_RATE_DPS * Ts;
+          headingTargetRate = yawStick * cfg::CAT_YAW_RATE_DPS;
+          headingTarget += headingTargetRate * Ts;
         }
         speedTarget = throttle * cfg::CAT_SPEED_MAX_MPS;
         if (testKind == TEST_IDENT) {
@@ -609,13 +644,23 @@ void loop() {
         } else {
           surgeRequest = throttle * 2 * cfg::CAT_THRUST_MAX_N;  // used if speed control is off
           frame.ready = frame.ready
-              && headingAdrc.calculate(headingTarget, heading, yawRequest)
+              && (yawRateMode
+                  ? yawRateAdrc.calculate(yawRateTarget, yawRateMeas, yawRequest)
+                  : headingAdrc.calculate(headingTarget, cfg::CAT_HEADING_RATE_FF * headingTargetRate,
+                                          heading, yawRequest))
               && (!enableSpeedControl || speedAdrc.calculate(speedTarget, measuredSpeed(), surgeRequest));
           if (!frame.ready) stopReason = "controller_calculate";
           if (!throttleOn) {
             // Throttle at zero = stop, also in auto: with heading priority the boat would
             // otherwise keep pushing forward to correct the heading.
-            thrustRL = thrustRR = 0;
+            // Yaw-rate mode only: with the yaw stick deflected the boat turns on the spot.
+            // No forward thrust is requested; with heading priority allocateRear() gives one
+            // rear motor just the thrust |N|/b the moment needs. Stick centred = motors off.
+            if (yawRateMode && testKind == TEST_NONE && fabsf(yawStick) > 0.05f) {
+              allocateRear(0.0, yawRequest, thrustRL, thrustRR);
+            } else {
+              thrustRL = thrustRR = 0;
+            }
           } else {
             allocateRear(surgeRequest, yawRequest, thrustRL, thrustRR);
           }
@@ -656,7 +701,7 @@ void loop() {
     appliedSurge = rl + rr;
     appliedYaw = cfg::CAT_LEVER_ARM_M * (rl - rr);
     if (adrcStep && autoMode && frame.ready && testKind != TEST_IDENT) {  // open loop: nothing to commit
-      frame.ready = headingAdrc.commit(appliedYaw)
+      frame.ready = (yawRateMode ? yawRateAdrc.commit(appliedYaw) : headingAdrc.commit(appliedYaw))
           && (!enableSpeedControl || speedAdrc.commit(appliedSurge));
       if (!frame.ready) stopReason = "controller_commit";
     }
