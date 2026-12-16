@@ -1,6 +1,7 @@
 // Teensy 4.1. Catamaran (water) mode: the two rear motors push, the front motors stay off.
 //   CH7 low  = manual: throttle = forward thrust, yaw stick = thrust difference
 //   CH7 high = auto:   throttle = speed target, yaw stick turns the heading target (as in Drone)
+//                      throttle at zero: yaw stick turns the boat on the spot, centred = stop
 //   CH8 on (auto only) = heading maneuver: psi0, -30, 0, +30, 0 deg relative to the start (steps)
 //   CH9 on (auto only) = open-loop yaw thrust for identification: RL/RR fixed (identThrust)
 //   A test starts when its switch is flipped on and stops at switch off, CH7 low or throttle
@@ -651,12 +652,13 @@ void loop() {
               && (!enableSpeedControl || speedAdrc.calculate(speedTarget, measuredSpeed(), surgeRequest));
           if (!frame.ready) stopReason = "controller_calculate";
           if (!throttleOn) {
-            // Throttle at zero = stop, also in auto: with heading priority the boat would
-            // otherwise keep pushing forward to correct the heading.
-            // Yaw-rate mode only: with the yaw stick deflected the boat turns on the spot.
-            // No forward thrust is requested; with heading priority allocateRear() gives one
-            // rear motor just the thrust |N|/b the moment needs. Stick centred = motors off.
-            if (yawRateMode && testKind == TEST_NONE && fabsf(yawStick) > 0.05f) {
+            // Throttle at zero, stick centred = stop (both motors off), also in auto.
+            // Yaw stick deflected = turn on the spot, in heading mode (the target heading moves
+            // at stick x CAT_YAW_RATE_DPS) and in yaw-rate mode. No forward thrust is
+            // requested; with heading priority allocateRear() gives one rear motor just the
+            // thrust |N|/b the moment needs (logs CRT002/CRT005: steering at low throttle
+            // was lost because both motors were off).
+            if (testKind == TEST_NONE && fabsf(yawStick) > 0.05f) {
               allocateRear(0.0, yawRequest, thrustRL, thrustRR);
             } else {
               thrustRL = thrustRR = 0;
